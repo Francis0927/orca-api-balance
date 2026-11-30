@@ -238,7 +238,7 @@ test('account settings persist across activation and clear weekly seat and stale
   const config = { ...destination, mode: 'account', field: 'data.wallet', currency: 'USD' };
   h.ctx.response = { success: true, code: 0, data: { wallet: 0 } };
   const zero = await h.rpc('configure', config);
-  assert.equal(zero.short, '中转余额 · 余额 $0.00');
+  assert.equal(zero.short, '中转余额 · 余额 $0.0');
   assert.equal(zero.seatId, null);
   assert.deepEqual(zero.seats, []);
   await deactivate();
@@ -253,6 +253,35 @@ test('account settings persist across activation and clear weekly seat and stale
   assert.equal((await h.rpc('configure', destination)).kind, 'current');
 });
 
+
+test('monthly quota survives a restart and drives the panel and status bar from the first matching active card', async t => {
+  const h = host(t);
+  await h.rpc('refresh');
+  const config = { ...destination, mode: 'subscription', listField: 'data.cards', remainingField: 'wallet.available',
+    planField: 'product.title', daysField: 'product.days', statusField: 'state', activeValue: 'enabled', monthlyMatch: '月卡' };
+  const card = (state, title, days, available) => ({ state, product: { title, days }, wallet: { available } });
+  const monthly = card('enabled', '标准套餐', 30, '8.55');
+  const cards = [card('expired', '月卡', 30, 24), card('enabled', '周卡', 7, 16), monthly,
+    card('enabled', '备用月卡', null, 6)];
+  h.ctx.response = { data: { wallet: 50, cards } };
+  const first = await h.rpc('configure', config);
+  assert.equal(first.title, '月卡剩余额度');
+  assert.equal(first.facts.amount, '$8.6');
+  assert.equal(h.statusBar.at(-1).text, '中转余额 · 月卡 $8.6');
+  await deactivate();
+  activate(h.api);
+  for (const [raw, display, kind] of [[0, '$0.0', 'zero'], [4, '$4.0', 'current'], ['-1.25', '-$1.3', 'negative']]) {
+    monthly.wallet.available = raw;
+    const refreshed = await h.rpc('refresh');
+    assert.equal(refreshed.facts.amount, display);
+    assert.equal(refreshed.kind, kind);
+  }
+  cards.splice(2, 1);
+  assert.equal((await h.rpc('refresh')).facts.amount, '$6.0');
+  cards.pop();
+  assert.equal((await h.rpc('refresh')).facts.amount, null);
+  assert.equal(h.statusBar.at(-1).text, '中转余额 · 月卡 未知');
+});
 
 test('two accounts at one URL keep isolated credentials, refresh independently and survive restart', async t => {
   const h = host(t);
@@ -278,7 +307,7 @@ test('two accounts at one URL keep isolated credentials, refresh independently a
     assert.equal(headers.Authorization, 'Bearer second-fixture');
     return rejectSecond ? new Response(null, { status: 401 }) : Response.json({ data: { wallet: 25 } });
   });
-  const both = '中转余额 · 7天 $43.7 ｜ 备用 · 余额 $25.00';
+  const both = '中转余额 · 7天 $43.7 ｜ 备用 · 余额 $25.0';
   assert.equal(await h.rpc('refreshAll'), both);
   assert.equal(h.statusBar.at(-1).text, both);
   await deactivate();

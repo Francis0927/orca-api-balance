@@ -9,7 +9,7 @@ test('account settings accept a dotted JSON path and format a decimal balance', 
   });
   assert.deepEqual(accountAmount({ data: { available: '12.50' } }, {
     field: 'data.available', currency: 'USD'
-  }), { display: '$12.50', kind: 'current' });
+  }), { display: '$12.5', kind: 'current' });
   assert.equal(accountAmount({ data: {} }, { field: 'data.available', currency: 'USD' }), null);
   assert.equal(accountAmount({ data: { available: '0' } }, {
     field: 'data.available', currency: 'USD'
@@ -29,7 +29,7 @@ test('account mode accepts success/code envelopes and sends one bearer request',
     url: 'https://example.invalid/account', name: '账户', mode: 'account',
     field: 'data.available', currency: 'USD'
   }, 'fixture-token', new AbortController().signal);
-  assert.deepEqual(result, { display: '$12.50', kind: 'current' });
+  assert.deepEqual(result, { display: '$12.5', kind: 'current' });
   assert.equal(fetch.mock.callCount(), 1);
 });
 

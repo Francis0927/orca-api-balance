@@ -15,6 +15,7 @@ const notice = byId('notice');
 const summary = byId('summary');
 const STALE_MS = 20 * 60_000; // Two missed 10-minute polls.
 const DEFAULT_DISPLAY_NAME = '中转余额';
+const pathPattern = /^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/;
 
 // Kinds in which the worker read a stored Key and the interface answered.
 const keyVerified = new Set(['current', 'zero', 'negative', 'ledger', 'config', 'unknown', 'empty', 'choose', 'missing']);
@@ -130,7 +131,13 @@ function controls() {
   urlInput.disabled = busy;
   nameInput.disabled = busy;
   modeInput.disabled = fieldInput.disabled = currencyInput.disabled = busy;
-  byId('account-settings').hidden = modeInput.value !== 'account';
+  for (const input of [
+    byId('subscription-list-field'), byId('subscription-remaining-field'), byId('subscription-plan-field'),
+    byId('subscription-status-field'), byId('subscription-monthly-match'), byId('subscription-active-value'), byId('subscription-days-field')
+  ]) input.disabled = busy;
+  byId('account-settings').hidden = modeInput.value === 'weekly';
+  byId('account-field-row').hidden = modeInput.value !== 'account';
+  byId('subscription-settings').hidden = modeInput.value !== 'subscription';
   byId('save-destination').disabled = busy || !urlInput.value.trim();
   keyInput.disabled = busy || !configured;
   reveal.disabled = busy || !configured;
@@ -154,6 +161,13 @@ function renderDestination(next) {
   modeInput.value = next.destination?.mode ?? 'weekly';
   fieldInput.value = next.destination?.field ?? '';
   currencyInput.value = next.destination?.currency ?? 'USD';
+  byId('subscription-list-field').value = next.destination?.listField ?? '';
+  byId('subscription-remaining-field').value = next.destination?.remainingField ?? '';
+  byId('subscription-days-field').value = next.destination?.daysField ?? '';
+  byId('subscription-plan-field').value = next.destination?.planField ?? '';
+  byId('subscription-status-field').value = next.destination?.statusField ?? '';
+  byId('subscription-monthly-match').value = next.destination?.monthlyMatch ?? '月卡';
+  byId('subscription-active-value').value = next.destination?.activeValue ?? 'active';
   byId('show-in-bar').checked = next.destination?.showInBar !== false;
 }
 
@@ -340,9 +354,29 @@ function saveDestination() {
     if (modeInput.value === 'account') {
       const field = fieldInput.value.trim();
       const currency = currencyInput.value.trim().toUpperCase();
-      if (!/^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/.test(field)) throw new Shown('请填写以点分隔的余额字段，例如 data.balance。');
+      if (!pathPattern.test(field)) throw new Shown('请填写以点分隔的余额字段，例如 data.balance。');
       if (!/^[A-Z]{3}$/.test(currency)) throw new Shown('请填写三位币种代码，例如 USD。');
       Object.assign(destination, { mode: 'account', field, currency });
+    }
+    if (modeInput.value === 'subscription') {
+      const listField = byId('subscription-list-field').value.trim();
+      const remainingField = byId('subscription-remaining-field').value.trim();
+      const planField = byId('subscription-plan-field').value.trim();
+      const statusField = byId('subscription-status-field').value.trim();
+      const daysField = byId('subscription-days-field').value.trim();
+      const monthlyMatch = byId('subscription-monthly-match').value.trim();
+      const activeValue = byId('subscription-active-value').value.trim();
+      const currency = currencyInput.value.trim().toUpperCase();
+      if (![listField, remainingField, planField, statusField].every(value => pathPattern.test(value))) {
+        throw new Shown('请填写有效的套餐字段路径。');
+      }
+      if (daysField && !pathPattern.test(daysField)) throw new Shown('请填写有效的套餐天数字段路径。');
+      if (!monthlyMatch) throw new Shown('请填写月卡名称关键词。');
+      if (!activeValue) throw new Shown('请填写有效状态值。');
+      if (!/^[A-Z]{3}$/.test(currency)) throw new Shown('请填写三位币种代码，例如 USD。');
+      Object.assign(destination, {
+        mode: 'subscription', listField, remainingField, planField, statusField, daysField, monthlyMatch, activeValue, currency
+      });
     }
     if (!byId('show-in-bar').checked) destination.showInBar = false;
     const saved = adding ? await api.plugin.request('balance.add', destination)
@@ -453,7 +487,11 @@ if (api) {
     if (!destinationError.hidden) destinationFieldError('');
     controls();
   }
-  for (const input of [urlInput, nameInput, fieldInput, currencyInput]) input.addEventListener('input', editDestination);
+  for (const input of [urlInput, nameInput, fieldInput, currencyInput,
+    byId('subscription-list-field'), byId('subscription-remaining-field'), byId('subscription-plan-field'),
+    byId('subscription-status-field'), byId('subscription-monthly-match'), byId('subscription-active-value'), byId('subscription-days-field')]) {
+    input.addEventListener('input', editDestination);
+  }
   modeInput.addEventListener('change', editDestination);
   byId('show-in-bar').addEventListener('change', editDestination);
   urlInput.addEventListener('change', () => { keyInput.value = ''; conceal(); controls(); });

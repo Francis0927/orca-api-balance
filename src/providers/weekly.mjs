@@ -1,4 +1,4 @@
-import { accountAmount, accountSettings } from './account.mjs';
+import { accountAmount, accountSettings, subscriptionAmount } from './account.mjs';
 
 export const DEFAULT_DISPLAY_NAME = '中转余额';
 
@@ -20,7 +20,7 @@ export function normalizeDestination(value) {
   if (rawName.length > 80 || /[\u0000-\u001f\u007f]/.test(rawName)) throw new Error('显示名称格式无效。');
   const destination = { url: parsed.href, name: rawName || DEFAULT_DISPLAY_NAME };
   if (value.showInBar === false) destination.showInBar = false;
-  if (value.mode === 'account') return { ...destination, ...accountSettings(value) };
+  if (value.mode === 'account' || value.mode === 'subscription') return { ...destination, ...accountSettings(value) };
   if (value.mode && value.mode !== 'weekly') throw new Error('查询方式无效。');
   return destination;
 }
@@ -117,7 +117,7 @@ const noFacts = {
 
 export function view(kind, short, title, rows = [], facts = {}) {
   return {
-    kind, short: `${facts.station || DEFAULT_DISPLAY_NAME} · ${facts.mode === 'account' ? '余额' : '7天'} ${short}`, title, rows,
+    kind, short: `${facts.station || DEFAULT_DISPLAY_NAME} · ${facts.mode === 'account' ? '余额' : facts.mode === 'subscription' ? '月卡' : '7天'} ${short}`, title, rows,
     tooltip: [facts.station || DEFAULT_DISPLAY_NAME, title, ...rows.map(([label, value]) => `${label}　${value}`)].join('\n'),
     facts: { ...noFacts, ...facts }
   };
@@ -204,13 +204,16 @@ export async function fetchBalance(destination, key, signal) {
     let payload;
     try { payload = await response.json(); }
     catch (error) { if (error instanceof SyntaxError) throw new UnknownBalance('无法识别接口响应，请检查接口格式或稍后刷新。'); throw error; }
-    if (configured.mode === 'account') {
+    if (configured.mode === 'account' || configured.mode === 'subscription') {
       if (String(payload?.code) === '401') throw new BalanceError('凭证无效或已过期，请重新保存。');
       if ((payload && Object.hasOwn(payload, 'success') && payload.success !== true) ||
           (payload && Object.hasOwn(payload, 'code') && ![0, '0'].includes(payload.code))) {
         throw new BalanceError('接口报告查询失败，请检查凭证和接口地址。');
       }
-      const amount = accountAmount(payload, configured);
+      const amount = configured.mode === 'subscription'
+        ? subscriptionAmount(payload, configured)
+        : accountAmount(payload, configured);
+      if (!amount && configured.mode === 'subscription') throw new UnknownBalance('未找到有效月卡额度，请核对套餐状态、匹配条件和额度字段。');
       if (!amount) throw new UnknownBalance('未找到有效金额，请核对余额字段路径。');
       return amount;
     }

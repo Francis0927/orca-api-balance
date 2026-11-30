@@ -64,9 +64,10 @@
           <select id="query-mode">
             <option value="weekly">七天席位余额</option>
             <option value="account">账户余额（JSON 字段）</option>
+            <option value="subscription">月卡剩余额度（JSON 列表）</option>
           </select>
           <div id="account-settings" class="pair" hidden>
-            <div>
+            <div id="account-field-row">
               <label for="balance-field">余额字段路径</label>
               <input id="balance-field" placeholder="data.balance" maxlength="256" spellcheck="false">
             </div>
@@ -74,6 +75,35 @@
               <label for="balance-currency">币种</label>
               <input id="balance-currency" value="USD" maxlength="3" spellcheck="false">
             </div>
+          </div>
+          <div id="subscription-settings" hidden>
+            <label for="subscription-list-field">套餐列表字段路径</label>
+            <input id="subscription-list-field" placeholder="data.cards" maxlength="256" spellcheck="false">
+            <label for="subscription-remaining-field">剩余额度字段路径</label>
+            <input id="subscription-remaining-field" placeholder="wallet.available" maxlength="256" spellcheck="false">
+            <div class="pair">
+              <div>
+                <label for="subscription-plan-field">套餐名称字段</label>
+                <input id="subscription-plan-field" placeholder="product.title" maxlength="256" spellcheck="false">
+              </div>
+              <div>
+                <label for="subscription-status-field">状态字段</label>
+                <input id="subscription-status-field" placeholder="state" maxlength="256" spellcheck="false">
+              </div>
+            </div>
+            <div class="pair">
+              <div>
+                <label for="subscription-monthly-match">月卡名称关键词</label>
+                <input id="subscription-monthly-match" value="月卡" maxlength="128" spellcheck="false">
+              </div>
+              <div>
+                <label for="subscription-active-value">有效状态值</label>
+                <input id="subscription-active-value" value="active" maxlength="64" spellcheck="false">
+              </div>
+            </div>
+            <label for="subscription-days-field">套餐天数字段（可选）</label>
+            <input id="subscription-days-field" placeholder="product.days" maxlength="256" spellcheck="false">
+            <p class="muted small">按接口顺序显示第一张有效月卡。套餐名称含关键词，或套餐天数为 28 至 31 天时匹配。</p>
           </div>
           <label class="pin"><input id="show-in-bar" type="checkbox" checked> 在状态栏显示该平台</label>
           <p id="destination-error" class="field-error small" role="alert" hidden></p>

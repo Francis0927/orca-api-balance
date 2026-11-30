@@ -289,6 +289,23 @@ test('the settings form persists the chosen account field and currency', async (
 });
 
 
+test('monthly fields round-trip through the settings form', async () => {
+  const { elements, requests } = frame();
+  await settle();
+  elements['query-mode'].value = 'subscription';
+  elements['query-mode'].fire('change');
+  assert.equal(elements['subscription-settings'].hidden, false);
+  assert.equal(elements['account-field-row'].hidden, true);
+  const fields = { 'list-field': 'data.cards', 'remaining-field': 'wallet.available', 'plan-field': 'product.title',
+    'status-field': 'state', 'active-value': 'enabled', 'monthly-match': '月卡', 'days-field': 'product.days' };
+  for (const [id, value] of Object.entries(fields)) elements['subscription-' + id].value = value;
+  await elements.destination.fire('submit');
+  const [, config] = requests.find(([name]) => name === 'balance.configure');
+  assert.deepEqual({ ...config }, { ...destination, mode: 'subscription', currency: 'USD', listField: 'data.cards',
+    remainingField: 'wallet.available', planField: 'product.title', statusField: 'state', activeValue: 'enabled',
+    monthlyMatch: '月卡', daysField: 'product.days' });
+});
+
 test('a failed platform switch keeps the key and actions bound to the platform on screen', async () => {
   const rows = [{ id: 'primary', short: '主账号' }, { id: 'second', short: '备用（同一地址）' }];
   const { ctx, elements, requests, writes } = frame({ ...snapshot(view('current', '$4.00', '余额')), profileId: 'primary', platforms: rows });

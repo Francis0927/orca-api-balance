@@ -97,10 +97,14 @@ export function createPlatform(orca, id, updateStatus) {
         }
         const next = await fetchBalance(destination, key, controller.signal);
         if (epoch !== generation || closed) return;
-        if (destination.mode === 'account') {
+        if (destination.mode === 'account' || destination.mode === 'subscription') {
           balance = selected = null;
-          const facts = { ...destinationFacts(), amount: next.display, amountLabel: '账户余额' };
-          await publish(view(next.kind, next.display, '账户余额', [['账户余额', next.display]], facts), epoch);
+          const subscription = destination.mode === 'subscription';
+          const label = subscription ? '月卡剩余额度' : '账户余额';
+          const rows = [[label, next.display]];
+          if (subscription && next.planName) rows.push(['匹配套餐', next.planName]);
+          const facts = { ...destinationFacts(), amount: next.display, amountLabel: label };
+          await publish(view(next.kind, next.display, label, rows, facts), epoch);
           return;
         }
         let choice = rememberedSeat(await orca.storage.get(seatKey), destination);
