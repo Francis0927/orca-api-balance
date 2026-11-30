@@ -125,6 +125,8 @@ function controls() {
   byId('delete-platform').disabled = busy;
   byId('show-in-bar').disabled = busy;
   byId('refresh').disabled = busy || adding;
+  // Nothing to refresh until an address and its key are saved; the hint points to setup instead.
+  byId('refresh').hidden = !state || state.kind === 'unconfigured';
   urlInput.disabled = busy;
   nameInput.disabled = busy;
   modeInput.disabled = fieldInput.disabled = currencyInput.disabled = busy;
@@ -165,14 +167,34 @@ function clearDraft() {
   byId('delete-platform-confirm').hidden = true;
 }
 
+// Visible state words so a row never relies on colour alone.
+const toneWords = { danger: '异常', warning: '注意' };
+
+function part(className, value) {
+  const span = document.createElement('span');
+  span.className = className;
+  span.textContent = value;
+  return span;
+}
+
 function renderList(platforms) {
   const list = byId('platform-list');
   list.replaceChildren();
+  byId('platform-empty').hidden = platforms.length > 0;
   for (const row of platforms) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = row.short;
-    button.title = row.tooltip;
+    const short = row.short ?? '';
+    // `short` is "name · value"; split it so long names wrap without pushing the amount away.
+    const value = row.name && short.startsWith(row.name) ? short.slice(row.name.length).replace(/^\s*·\s*/, '') : '';
+    const dot = part('dot', '');
+    dot.setAttribute('aria-hidden', 'true');
+    button.append(dot, part('name', value ? row.name : short));
+    if (value) button.append(part('value', value));
+    if (toneWords[row.tone]) button.append(part('flag', toneWords[row.tone]));
+    button.className = 'platform';
+    button.dataset.tone = row.tone ?? 'neutral';
+    button.title = row.tooltip ?? short;
     button.setAttribute('aria-pressed', String(!adding && row.id === profileId));
     button.addEventListener('click', () => {
       if (busy) return;
@@ -184,6 +206,7 @@ function renderList(platforms) {
         clearDraft();
         ++readNumber;
         render(next);
+        byId('settings').open = needsSetup();
       }, { failure: '读取平台失败，请重试。' });
     });
     list.append(button);
@@ -226,7 +249,13 @@ function render(next) {
   for (const { id, label } of next.seats) picker.add(new Option(label, id));
   picker.value = hasDraft ? draft : shownSeat ?? '';
   byId('seat-section').hidden = next.seats.length === 0 || (next.seats.length === 1 && !!shownSeat);
+  // Settings stay folded in daily use and open by themselves whenever setup is unfinished.
+  if (needsSetup()) byId('settings').open = true;
   controls();
+}
+
+function needsSetup() {
+  return adding || !state?.destination || state.kind === 'unconfigured';
 }
 
 async function read() {
@@ -380,8 +409,14 @@ if (api) {
     render(state);
     byId('destination-url').focus();
   });
-  byId('delete-platform').addEventListener('click', () => { byId('delete-platform-confirm').hidden = false; });
-  byId('delete-platform-no').addEventListener('click', () => { byId('delete-platform-confirm').hidden = true; });
+  byId('delete-platform').addEventListener('click', () => {
+    byId('delete-platform-confirm').hidden = false;
+    byId('delete-platform-no').focus?.();
+  });
+  byId('delete-platform-no').addEventListener('click', () => {
+    byId('delete-platform-confirm').hidden = true;
+    focusFirst(byId('delete-platform'));
+  });
   byId('delete-platform-yes').addEventListener('click', () => act(async () => {
     const next = await api.plugin.request('balance.remove', target({}, state.profileId));
     ++readNumber;

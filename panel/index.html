@@ -11,19 +11,22 @@
   <main>
     <header>
       <h1>中转余额</h1>
-      <p id="station" class="muted">中转余额</p>
     </header>
 
-    <section aria-labelledby="platform-heading">
-      <h2 id="platform-heading">平台额度</h2>
-      <div id="platform-list" class="platform-list"></div>
-      <div class="actions">
-        <button id="add-platform" type="button">添加平台</button>
-        <button id="refresh-all" type="button">刷新全部</button>
+    <section class="overview" aria-labelledby="platform-heading">
+      <div class="section-head">
+        <h2 id="platform-heading">平台额度</h2>
+        <div class="toolbar">
+          <button id="add-platform" type="button" class="compact">添加平台</button>
+          <button id="refresh-all" type="button" class="compact">刷新全部</button>
+        </div>
       </div>
+      <div id="platform-list" class="platform-list"></div>
+      <p id="platform-empty" class="muted small empty-note">尚未添加平台。按下方“接口与凭证”两步完成首次配置。</p>
     </section>
 
     <section id="summary" class="summary" data-tone="neutral" aria-labelledby="status" aria-busy="true" tabindex="-1">
+      <p id="station" class="caption">中转余额</p>
       <div role="status" aria-atomic="true">
         <p id="status" class="state">正在读取余额…</p>
         <div id="amount-block" hidden>
@@ -44,69 +47,80 @@
       <button id="choose" type="button" disabled>使用所选席位</button>
     </section>
 
-    <section aria-labelledby="destination-label">
-      <h2 id="destination-label">余额接口</h2>
-      <form id="destination" autocomplete="off" novalidate>
-        <div class="field">
+    <details id="settings" class="settings">
+      <summary id="settings-summary">接口与凭证</summary>
+
+      <section aria-labelledby="destination-label">
+        <h2 id="destination-label"><span class="step" aria-hidden="true">1</span>余额接口</h2>
+        <form id="destination" autocomplete="off" novalidate>
+          <label for="destination-url">接口地址（HTTPS）</label>
           <input id="destination-url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
                  autocapitalize="none" placeholder="https://example.com/balance" required
                  aria-describedby="destination-help destination-error">
-        </div>
-        <div class="field">
+          <label for="destination-name">显示名称</label>
           <input id="destination-name" type="text" maxlength="80" autocomplete="off" spellcheck="false"
-                 placeholder="显示名称" value="中转余额" required>
-        </div>
-        <label for="query-mode">查询方式</label>
-        <select id="query-mode">
-          <option value="weekly">七天席位余额</option>
-          <option value="account">账户余额（JSON 字段）</option>
-        </select>
-        <div id="account-settings" hidden>
-          <label for="balance-field">余额字段路径</label>
-          <input id="balance-field" placeholder="data.balance" maxlength="256" spellcheck="false">
-          <label for="balance-currency">币种</label>
-          <input id="balance-currency" value="USD" maxlength="3" spellcheck="false">
-        </div>
-        <label class="pin"><input id="show-in-bar" type="checkbox" checked> 在状态栏显示该平台</label>
-        <p id="destination-error" class="field-error small" role="alert" hidden></p>
-        <p id="destination-help" class="muted small">仅支持 HTTPS。更换地址后，原地址的 Key 不会发送到新地址；请为新地址单独保存 Key。</p>
-        <div class="actions">
-          <button id="save-destination" type="submit" class="primary" disabled>保存接口设置</button>
-        </div>
-      </form>
-      <button id="delete-platform" type="button" hidden>移除此平台</button>
-      <div id="delete-platform-confirm" class="confirm" hidden>
-        <p>移除此平台并删除当前接口凭证？</p>
-        <button id="delete-platform-yes" type="button" class="danger">确认移除</button>
-        <button id="delete-platform-no" type="button">取消</button>
-      </div>
-    </section>
-
-    <section aria-labelledby="key-label">
-      <h2><label for="model-key" id="key-label">接口凭证</label></h2>
-      <p id="key-state" class="small" hidden></p>
-      <form id="credentials" autocomplete="off" novalidate>
-        <div class="field">
-          <input id="model-key" type="password" autocomplete="off" spellcheck="false"
-                 autocapitalize="none" placeholder="粘贴 API Key 或登录令牌" required
-                 aria-describedby="key-help key-error">
-          <button id="reveal" type="button" aria-controls="model-key" aria-pressed="false">显示</button>
-        </div>
-        <p id="key-error" class="field-error small" role="alert" hidden></p>
-        <p id="key-help" class="muted small">只粘贴凭证本身。插件会添加 Bearer 前缀，并将凭证按接口地址保存在 Orca 加密存储中。</p>
-        <div class="actions">
-          <button id="save" type="submit" class="primary" disabled>保存密钥</button>
-          <button id="remove" type="button" disabled>删除密钥</button>
-        </div>
-        <div id="remove-confirm" class="confirm" role="group" aria-labelledby="remove-confirm-text" hidden>
-          <p id="remove-confirm-text" class="small">删除后无法查询余额，状态栏将显示“未配置”。此操作不能撤销。</p>
+                 placeholder="例如：个人账户" value="中转余额" required>
+          <label for="query-mode">查询方式</label>
+          <select id="query-mode">
+            <option value="weekly">七天席位余额</option>
+            <option value="account">账户余额（JSON 字段）</option>
+          </select>
+          <div id="account-settings" class="pair" hidden>
+            <div>
+              <label for="balance-field">余额字段路径</label>
+              <input id="balance-field" placeholder="data.balance" maxlength="256" spellcheck="false">
+            </div>
+            <div>
+              <label for="balance-currency">币种</label>
+              <input id="balance-currency" value="USD" maxlength="3" spellcheck="false">
+            </div>
+          </div>
+          <label class="pin"><input id="show-in-bar" type="checkbox" checked> 在状态栏显示该平台</label>
+          <p id="destination-error" class="field-error small" role="alert" hidden></p>
+          <p id="destination-help" class="muted small">仅支持 HTTPS。更换地址后，原地址的 Key 不会发送到新地址；请为新地址单独保存 Key。</p>
           <div class="actions">
-            <button id="remove-yes" type="button" class="danger">确认删除</button>
-            <button id="remove-no" type="button">取消</button>
+            <button id="save-destination" type="submit" class="primary" disabled>保存接口设置</button>
+          </div>
+        </form>
+      </section>
+
+      <section aria-labelledby="key-label">
+        <h2><span class="step" aria-hidden="true">2</span><label for="model-key" id="key-label">接口凭证</label></h2>
+        <p id="key-state" class="small" hidden></p>
+        <form id="credentials" autocomplete="off" novalidate>
+          <div class="field">
+            <input id="model-key" type="password" autocomplete="off" spellcheck="false"
+                   autocapitalize="none" placeholder="粘贴 API Key 或登录令牌" required
+                   aria-describedby="key-help key-error">
+            <button id="reveal" type="button" aria-controls="model-key" aria-pressed="false">显示</button>
+          </div>
+          <p id="key-error" class="field-error small" role="alert" hidden></p>
+          <p id="key-help" class="muted small">只粘贴凭证本身。插件会添加 Bearer 前缀，并将凭证按接口地址保存在 Orca 加密存储中。</p>
+          <div class="actions">
+            <button id="save" type="submit" class="primary" disabled>保存密钥</button>
+            <button id="remove" type="button" disabled>删除密钥</button>
+          </div>
+          <div id="remove-confirm" class="confirm" role="group" aria-labelledby="remove-confirm-text" hidden>
+            <p id="remove-confirm-text" class="small">删除后无法查询余额，状态栏将显示“未配置”。此操作不能撤销。</p>
+            <div class="actions">
+              <button id="remove-yes" type="button" class="danger">确认删除</button>
+              <button id="remove-no" type="button">取消</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section class="manage" aria-label="平台管理">
+        <button id="delete-platform" type="button" class="quiet-danger" hidden>移除此平台</button>
+        <div id="delete-platform-confirm" class="confirm" role="group" aria-labelledby="delete-platform-text" hidden>
+          <p id="delete-platform-text" class="small">移除此平台并删除当前接口凭证？</p>
+          <div class="actions">
+            <button id="delete-platform-yes" type="button" class="danger">确认移除</button>
+            <button id="delete-platform-no" type="button">取消</button>
           </div>
         </div>
-      </form>
-    </section>
+      </section>
+    </details>
 
     <p id="notice" class="small" role="status" aria-live="polite"></p>
   </main>

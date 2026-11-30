@@ -1,6 +1,6 @@
 {
   "name": "orca-api-balance",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Orca API Balance（中转余额）· Windows Orca 桌面端的账户与席位余额插件",
   "repository": {

@@ -178,6 +178,9 @@ test('error, unconfigured and loading states never show a stale amount', async (
   await show(snapshot(view('unconfigured', '未配置', '请在中转余额面板保存模型 Key。')));
   assert.equal(elements['key-state'].textContent, '尚未保存当前接口地址的 Key。');
   assert.equal(elements.remove.disabled, true);
+  assert.equal(elements.settings.open, true, 'unfinished setup opens the settings');
+  assert.equal(elements.refresh.hidden, true, 'first-run path points to setup, not refresh');
+  assert.equal(elements['platform-empty'].hidden, false);
   await show(snapshot(view('loading', '查询中', '正在读取余额。')));
   assert.equal(elements.summary.attributes['aria-busy'], 'true');
   assert.equal(elements['amount-block'].hidden, true);
@@ -305,11 +308,22 @@ test('a failed platform switch keeps the key and actions bound to the platform o
 });
 
 test('the overview lists all balances and adding a platform keeps the original entry', async () => {
-  const rows = [{ id: 'primary', short: '主账号 · 7天 $4.00' }, { id: 'second', short: '备用 · 余额 $2.50' }];
+  const rows = [
+    { id: 'primary', name: '主账号', short: '主账号 · 7天 $4.00', tone: 'success' },
+    { id: 'second', name: '备用', short: '备用 · 余额 $2.50', tone: 'danger' }
+  ];
   const { elements, requests } = frame({ ...snapshot(view('current', '$4.00', '余额')), profileId: 'primary', platforms: rows });
   await settle();
-  assert.deepEqual(elements['platform-list'].children.map(button => button.textContent), rows.map(row => row.short));
+  const buttons = elements['platform-list'].children;
+  assert.deepEqual(buttons.map(button => button.children.find(c => c.className === 'name').textContent), ['主账号', '备用']);
+  assert.deepEqual(buttons.map(button => button.children.find(c => c.className === 'value').textContent), ['7天 $4.00', '余额 $2.50']);
+  assert.deepEqual(buttons.map(button => button.attributes['aria-pressed']), ['true', 'false']);
+  assert.match(text(buttons[1]), /异常/, 'error state is spelled out, not colour only');
+  assert.doesNotMatch(text(buttons[0]), /异常|注意/);
+  assert.equal(elements['platform-empty'].hidden, true);
+  assert.equal(elements.settings.open, undefined, 'settings stay folded in daily use');
   elements['add-platform'].fire('click');
+  assert.equal(elements.settings.open, true, 'adding a platform opens the setup form');
   assert.equal(elements['destination-url'].value, '');
   assert.equal(elements['model-key'].disabled, true);
   elements['destination-url'].value = 'https://example.invalid/new';
