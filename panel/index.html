@@ -14,6 +14,15 @@
       <p id="station" class="muted">中转余额</p>
     </header>
 
+    <section aria-labelledby="platform-heading">
+      <h2 id="platform-heading">平台额度</h2>
+      <div id="platform-list" class="platform-list"></div>
+      <div class="actions">
+        <button id="add-platform" type="button">添加平台</button>
+        <button id="refresh-all" type="button">刷新全部</button>
+      </div>
+    </section>
+
     <section id="summary" class="summary" data-tone="neutral" aria-labelledby="status" aria-busy="true" tabindex="-1">
       <div role="status" aria-atomic="true">
         <p id="status" class="state">正在读取余额…</p>
@@ -58,12 +67,19 @@
           <label for="balance-currency">币种</label>
           <input id="balance-currency" value="USD" maxlength="3" spellcheck="false">
         </div>
+        <label class="pin"><input id="show-in-bar" type="checkbox" checked> 在状态栏显示该平台</label>
         <p id="destination-error" class="field-error small" role="alert" hidden></p>
         <p id="destination-help" class="muted small">仅支持 HTTPS。更换地址后，原地址的 Key 不会发送到新地址；请为新地址单独保存 Key。</p>
         <div class="actions">
           <button id="save-destination" type="submit" class="primary" disabled>保存接口设置</button>
         </div>
       </form>
+      <button id="delete-platform" type="button" hidden>移除此平台</button>
+      <div id="delete-platform-confirm" class="confirm" hidden>
+        <p>移除此平台并删除当前接口凭证？</p>
+        <button id="delete-platform-yes" type="button" class="danger">确认移除</button>
+        <button id="delete-platform-no" type="button">取消</button>
+      </div>
     </section>
 
     <section aria-labelledby="key-label">

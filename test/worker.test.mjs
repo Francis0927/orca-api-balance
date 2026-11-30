@@ -32,6 +32,7 @@ function host(t, options = {}) {
       async call(method, params) {
         switch (method) {
           case 'secrets.protection': return { status: ctx.protection };
+          case 'storage.delete': return { ok: data.delete(params.key) };
           case 'secrets.get':
             assert.deepEqual(params, { key: secretSlot });
             return { value: ctx.key };
@@ -249,4 +250,62 @@ test('account settings persist across activation and clear weekly seat and stale
   assert.equal(denied.short, '中转余额 · 余额 查询失败');
   h.ctx.response = fixture('current');
   assert.equal((await h.rpc('configure', destination)).kind, 'current');
+});
+
+
+test('two accounts at one URL keep isolated credentials, refresh independently and survive restart', async t => {
+  const h = host(t);
+  await h.rpc('refresh');
+  const secrets = new Map([[secretSlot, demoKey]]);
+  const call = h.api.host.call;
+  h.api.host.call = async (method, params) => {
+    if (method === 'secrets.get') return { value: secrets.get(params.key) ?? null };
+    if (method === 'secrets.delete') return { ok: secrets.delete(params.key) };
+    return call(method, params);
+  };
+  const second = { ...destination, name: '备用', mode: 'account', field: 'data.wallet', currency: 'USD' };
+  const added = await h.rpc('add', second);
+  const profileId = added.profileId;
+  assert.equal(added.kind, 'unconfigured');
+  assert.equal(added.platforms.length, 2);
+  const accountKey = await keyForDestination(second, profileId);
+  assert.notEqual(accountKey, secretSlot);
+  secrets.set(accountKey, 'second-fixture');
+  let rejectSecond = false;
+  h.network.mock.mockImplementation(async (_url, { headers }) => {
+    if (headers.Authorization === 'Bearer ' + demoKey) return Response.json(fixture('current'));
+    assert.equal(headers.Authorization, 'Bearer second-fixture');
+    return rejectSecond ? new Response(null, { status: 401 }) : Response.json({ data: { wallet: 25 } });
+  });
+  const both = '中转余额 · 7天 $43.7 ｜ 备用 · 余额 $25.00';
+  assert.equal(await h.rpc('refreshAll'), both);
+  assert.equal(h.statusBar.at(-1).text, both);
+  await deactivate();
+  activate(h.api);
+  assert.equal(await h.rpc('refreshAll'), both);
+  rejectSecond = true;
+  assert.match(await h.rpc('refreshAll'), /7天 \$43.7 ｜ 备用 · 余额 查询失败/);
+  const hidden = await h.rpc('configure', { ...second, profileId, showInBar: false });
+  assert.equal(hidden.platforms.length, 2);
+  assert.equal(h.statusBar.at(-1).text, '中转余额 · 7天 $43.7');
+  await h.rpc('remove', { profileId });
+  assert.equal(secrets.has(accountKey), false);
+  assert.equal(secrets.get(secretSlot), demoKey);
+  assert.equal(h.rpc('snapshot').platforms.length, 1);
+  await deactivate();
+  activate(h.api);
+  assert.equal(await h.rpc('refreshAll'), '中转余额 · 7天 $43.7');
+  await h.rpc('remove', { profileId: 'primary' });
+  assert.equal(h.rpc('snapshot').platforms.length, 0);
+});
+
+test('a long platform list fits host display limits while retaining every panel row', async t => {
+  const h = host(t);
+  const call = h.api.host.call;
+  h.api.host.call = (method, params) => method === 'secrets.get' && params.key !== secretSlot ? { value: null } : call(method, params);
+  await h.rpc('refresh');
+  await Promise.all(Array.from({ length: 6 }, (_, i) => h.rpc('add', { ...destination, name: `平台 ${i}` })));
+  assert.equal(h.rpc('snapshot').platforms.length, 7);
+  assert.ok(h.statusBar.every(row => row.text.length <= 64 && row.tooltip.length <= 256));
+  assert.match(h.statusBar.at(-1).text, /\+\d+$/);
 });

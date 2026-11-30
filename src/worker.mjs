@@ -1,194 +1,165 @@
-import {
-  BalanceError, DEFAULT_DISPLAY_NAME, UnknownBalance, fetchBalance, keyForDestination,
-  normalizeDestination, seatView, view
-} from './providers/weekly.mjs';
+import { createPlatform, platformKeys } from './platform.mjs';
+import { keyForDestination, normalizeDestination } from './providers/weekly.mjs';
 
+const INDEX = 'balance.platforms';
 const POLL_MS = 10 * 60_000;
-const DESTINATION_KEY = 'balance.destination';
-const SEAT_KEY = 'balance.weeklySeat';
-const tones = {
-  current: 'success', zero: 'warning', negative: 'danger', ledger: 'warning',
-  config: 'warning', missing: 'warning', error: 'danger', unknown: 'warning'
-};
+let stop;
 
-function rememberedSeat(value, destination) {
-  if (value === null || value === undefined || value.destination !== destination.url) return null;
-  if (typeof value.id === 'string' && /^\d+$/.test(value.id) && typeof value.confirmed === 'boolean') {
-    return { id: value.id, confirmed: value.confirmed };
-  }
-  // A prior choice was required, or stored data could not identify a seat.
-  return { id: null, confirmed: false };
+function clip(text, limit) {
+  if (text.length <= limit) return text;
+  return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…';
 }
 
-let stop;
+function statusText(rows) {
+  let text = '';
+  for (const [index, row] of rows.entries()) {
+    const remaining = rows.length - index - 1;
+    const reserve = remaining ? ` ｜ +${remaining}` : '';
+    const suffix = row.name && row.short.startsWith(row.name) ? row.short.slice(row.name.length) : '';
+    const budget = 64 - reserve.length;
+    const entry = suffix && suffix.length < budget ? clip(row.name, budget - suffix.length) + suffix : clip(row.short, budget);
+    const next = text ? `${text} ｜ ${entry}` : entry;
+    if (next.length + reserve.length > 64) return `${text} ｜ +${remaining + 1}`;
+    text = next;
+  }
+  return text;
+}
+
 export default function activate(orca) {
-  let closed = false;
-  let generation = 0;
-  let balance = null;
-  let selected = null;
-  let destination = null;
-  let current = view('loading', '查询中', '正在读取余额。');
-  let controller;
-  let pendingRefresh;
-  let queue = Promise.resolve();
+  const platforms = new Map();
   const subscriptions = [];
+  let closed = false;
+  let edits = Promise.resolve();
+  let statusWrites = Promise.resolve();
 
-  const destinationFacts = () => ({ station: destination?.name || DEFAULT_DISPLAY_NAME, mode: destination?.mode ?? 'weekly' });
-
-  function snapshot() {
-    return {
-      ...current,
-      tone: tones[current.kind] ?? 'neutral',
-      seats: (balance?.seats ?? []).map(({ id, label }) => ({ id, label })),
-      seatId: ['choose', 'missing', 'empty'].includes(current.kind) ? null : selected?.id ?? null,
-      destination: destination ? { ...destination } : null
-    };
+  function summaries() {
+    return Array.from(platforms, ([id, platform]) => {
+      const { destination, short, tooltip, tone } = platform.snapshot();
+      return { id, name: destination?.name, showInBar: destination?.showInBar !== false, short, tooltip, tone };
+    });
   }
 
-  async function publish(next, epoch) {
-    if (closed || epoch !== generation) return;
-    current = next;
-    try {
-      await orca.host.call('statusBar.update', {
-        id: 'weekly', text: next.short, tooltip: next.tooltip, tone: tones[next.kind] ?? 'neutral'
-      });
-    } catch {
-      if (closed || epoch !== generation) return;
-      const failed = '更新失败，请手动刷新。';
-      current = { ...next, rows: [...next.rows, ['状态栏', failed]], facts: { ...next.facts, statusBar: failed } };
+  function status() {
+    const all = summaries();
+    const configured = all.filter(row => row.name);
+    const rows = configured.length ? configured.filter(row => row.showInBar) : all.slice(0, 1);
+    const tone = ['danger', 'warning', 'neutral', 'success'].find(value => rows.some(row => row.tone === value));
+    return { id: 'weekly', visible: rows.length > 0, tone: tone ?? 'neutral',
+      text: statusText(rows), tooltip: clip(rows.map(row => rows.length === 1 ? row.tooltip : row.short).join(' ｜ '), 256) };
+  }
+
+  function updateStatus() {
+    const write = statusWrites.then(() => closed ? undefined : orca.host.call('statusBar.update', status()));
+    statusWrites = write.catch(() => {});
+    return write;
+  }
+
+  function register(id) {
+    const platform = createPlatform(orca, id, updateStatus);
+    platforms.set(id, platform);
+    return platform;
+  }
+
+  function selected(id) {
+    const profileId = id ?? platforms.keys().next().value;
+    const platform = platforms.get(profileId);
+    if (!platform) throw new Error('平台已移除，请重新选择。');
+    return { profileId, platform };
+  }
+
+  function snapshot(id) {
+    const { profileId, platform } = selected(id);
+    return { ...platform.snapshot(), profileId, platforms: summaries().filter(row => row.name) };
+  }
+
+  const ready = orca.storage.get(INDEX).then(ids => {
+    if (closed) return;
+    for (const id of ids ?? ['primary']) register(id);
+  });
+
+  async function refreshAll() {
+    await ready;
+    await Promise.all(Array.from(platforms.values(), platform => platform.refresh()));
+    return status().text;
+  }
+
+  function edit(fn) {
+    const work = edits.then(() => ready).then(() => {
+      if (closed) throw new Error('插件已关闭。');
+      return fn();
+    });
+    edits = work.catch(() => {});
+    return work;
+  }
+
+  async function add(input) {
+    const config = normalizeDestination(input);
+    const id = crypto.randomUUID();
+    const { destinationKey } = platformKeys(id);
+    await orca.storage.set(destinationKey, config);
+    try { await orca.storage.set(INDEX, [...platforms.keys(), id]); }
+    catch (error) {
+      await orca.host.call('storage.delete', { key: destinationKey });
+      throw error;
     }
-    if (!closed && epoch === generation) await orca.panels.post('balance.changed', {});
+    const platform = register(id);
+    await platform.refresh();
+    return snapshot(id);
   }
 
-  function enqueue(work) {
-    const result = queue.then(async () => { if (!closed) await work(); });
-    queue = result.catch(() => {});
-    return result;
+  async function remove(id) {
+    const { platform } = selected(id);
+    if (!id) throw new Error('请选择要移除的平台。');
+    const destination = platform.snapshot().destination;
+    const ids = [...platforms.keys()].filter(other => other !== id);
+    if (!ids.length) ids.push(crypto.randomUUID());
+    const keys = platformKeys(id);
+    if (destination) await orca.host.call('secrets.delete', { key: await keyForDestination(destination, id) });
+    await orca.storage.set(INDEX, ids);
+    platforms.delete(id);
+    await platform.close();
+    if (!platforms.size) await register(ids[0]).refresh();
+    await orca.host.call('storage.delete', { key: keys.seatKey });
+    await orca.host.call('storage.delete', { key: keys.destinationKey });
+    await updateStatus();
+    await orca.panels.post('balance.changed', {});
+    return snapshot();
   }
 
-  async function loadDestination() {
-    const stored = await orca.storage.get(DESTINATION_KEY);
-    if (stored === null || stored === undefined) return null;
-    return normalizeDestination(stored);
-  }
-
-  function refresh() {
-    if (pendingRefresh) return pendingRefresh;
-    const epoch = generation;
-    const job = enqueue(async () => {
-      if (epoch !== generation) return;
-      controller = new AbortController();
-      try {
-        destination = await loadDestination();
-        if (epoch !== generation || closed) return;
-        if (!destination) {
-          balance = selected = null;
-          await publish(view('unconfigured', '未配置', '请先保存余额接口地址。'), epoch);
-          return;
-        }
-        const { status } = await orca.host.call('secrets.protection', {});
-        if (status !== 'os-keyring') throw new BalanceError('Orca 系统密钥保护不可用，请检查 Windows 登录会话。');
-        const secretKey = await keyForDestination(destination);
-        const { value: key } = await orca.host.call('secrets.get', { key: secretKey });
-        if (epoch !== generation || closed) return;
-        if (!key) {
-          balance = selected = null;
-          await publish(view('unconfigured', '未配置', '请在中转余额面板保存接口凭证。', [], destinationFacts()), epoch);
-          return;
-        }
-        const next = await fetchBalance(destination, key, controller.signal);
-        if (epoch !== generation || closed) return;
-        if (destination.mode === 'account') {
-          balance = selected = null;
-          const facts = { ...destinationFacts(), amount: next.display, amountLabel: '账户余额' };
-          await publish(view(next.kind, next.display, '账户余额', [['账户余额', next.display]], facts), epoch);
-          return;
-        }
-        let choice = rememberedSeat(await orca.storage.get(SEAT_KEY), destination);
-        if (epoch !== generation || closed) return;
-        if (!choice && next.seats.length) {
-          choice = { id: next.seats.length === 1 ? next.seats[0].id : null, confirmed: false };
-          // Bind the first sole seat to this exact destination before displaying it.
-          await orca.storage.set(SEAT_KEY, { destination: destination.url, ...choice });
-        }
-        if (epoch !== generation || closed) return;
-        balance = next;
-        selected = choice;
-        await publish(seatView(next, choice, destination.name), epoch);
-      } catch (error) {
-        if (epoch !== generation || closed) return;
-        balance = selected = null;
-        const unknown = error instanceof UnknownBalance;
-        const message = error instanceof BalanceError ? error.message : '无法读取 Orca 插件数据，请检查插件权限后刷新。';
-        await publish(view(unknown ? 'unknown' : 'error', unknown ? '未知' : '查询失败', message, [], destinationFacts()), epoch);
-      } finally {
-        controller = undefined;
-      }
-    });
-    pendingRefresh = job;
-    const release = () => { if (pendingRefresh === job) pendingRefresh = undefined; };
-    job.then(release, release);
-    return job;
-  }
-
-  function restart(message) {
-    const epoch = ++generation;
-    controller?.abort();
-    balance = selected = null;
-    current = view('loading', '查询中', message, [], destinationFacts());
-    pendingRefresh = undefined;
-    void enqueue(() => publish(current, epoch)).catch(() => {});
-    return refresh();
-  }
-
-  function credentialsChanged() {
-    return restart('正在重新读取密钥。');
-  }
-
-  async function configure(input) {
-    let next;
-    try { next = normalizeDestination(input); }
-    catch (error) { throw new Error(error.message); }
-    await orca.storage.set(DESTINATION_KEY, next);
-    destination = next;
-    return restart('正在读取新接口。');
-  }
-
-  function selectSeat({ id } = {}) {
-    const epoch = generation;
-    return enqueue(async () => {
-      if (epoch !== generation || !destination || !balance?.seats.some(seat => seat.id === id)) {
-        throw new Error('席位列表已变化，请重新选择。');
-      }
-      const choice = { id, confirmed: true };
-      try {
-        await orca.storage.set(SEAT_KEY, { destination: destination.url, ...choice });
-      } catch {
-        throw new Error('无法保存席位选择，请检查 Orca 插件存储权限。');
-      }
-      if (epoch !== generation || closed) return;
-      selected = choice;
-      await publish(seatView(balance, selected, destination.name), epoch);
+  const handle = (method, fn) => subscriptions.push(orca.panels.handle(`balance.${method}`, fn));
+  handle('snapshot', ({ profileId } = {}) => {
+    const read = () => snapshot(platforms.has(profileId) ? profileId : undefined);
+    return platforms.size ? read() : ready.then(read);
+  });
+  for (const method of ['refresh', 'credentialsChanged', 'selectSeat']) {
+    handle(method, (input = {}) => {
+      const run = async () => {
+        const { platform, profileId } = selected(input.profileId);
+        await platform[method](input);
+        return snapshot(profileId);
+      };
+      return platforms.size ? run() : ready.then(run);
     });
   }
-
-  const handle = (name, handler) => subscriptions.push(orca.panels.handle(name, handler));
-  handle('balance.snapshot', snapshot);
-  handle('balance.refresh', async () => { await refresh(); return snapshot(); });
-  handle('balance.credentialsChanged', async () => { await credentialsChanged(); return snapshot(); });
-  handle('balance.configure', async input => { await configure(input); return snapshot(); });
-  handle('balance.selectSeat', async input => { await selectSeat(input); return snapshot(); });
-  subscriptions.push(orca.commands.register('refresh', async () => { await refresh(); return current.short; }));
-
-  const backgroundRefresh = () => { void refresh().catch(() => {}); };
-  const timer = setInterval(backgroundRefresh, POLL_MS);
-  backgroundRefresh();
+  handle('configure', input => edit(async () => {
+    const { platform, profileId } = selected(input.profileId);
+    await platform.configure(input);
+    return snapshot(profileId);
+  }));
+  handle('add', input => edit(() => add(input)));
+  handle('remove', ({ profileId }) => edit(() => remove(profileId)));
+  handle('refreshAll', refreshAll);
+  subscriptions.push(orca.commands.register('refresh', refreshAll));
+  const poll = () => { void refreshAll().catch(() => {}); };
+  const timer = setInterval(poll, POLL_MS);
+  poll();
   stop = async () => {
     closed = true;
     clearInterval(timer);
-    controller?.abort();
     for (const sub of subscriptions) sub.dispose();
-    await queue;
+    await edits;
+    await Promise.all(Array.from(platforms.values(), platform => platform.close()));
+    await statusWrites;
   };
 }
 

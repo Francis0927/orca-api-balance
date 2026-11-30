@@ -37,6 +37,12 @@ let confirming = false;
 let shownSeat = null;
 let readNumber = 0;
 let destinationDirty = false;
+let profileId;
+let adding = false;
+
+function target(input = {}) {
+  return profileId ? { ...input, profileId } : input;
+}
 
 function age(utc) {
   const time = typeof utc === 'string' ? Date.parse(utc.replace(/(\.\d{3})\d+Z$/, '$1Z')) : NaN;
@@ -68,7 +74,8 @@ function normalizeDestination(value) {
 
 async function keyForDestination(destination) {
   if (!globalThis.crypto?.subtle) throw new Shown('当前环境无法为接口地址创建密钥隔离区。');
-  const bytes = new TextEncoder().encode(destination.url);
+  const scoped = profileId && profileId !== 'primary' ? `${profileId}\n${destination.url}` : destination.url;
+  const bytes = new TextEncoder().encode(scoped);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
   const suffix = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
   return `balance-key-${suffix}`;
@@ -110,7 +117,12 @@ function hasSavedDestination() {
 
 function controls() {
   const configured = hasSavedDestination();
-  byId('refresh').disabled = busy;
+  byId('add-platform').disabled = busy || adding || !state;
+  byId('refresh-all').disabled = busy || !state?.platforms?.length;
+  byId('delete-platform').hidden = !configured;
+  byId('delete-platform').disabled = busy;
+  byId('show-in-bar').disabled = busy;
+  byId('refresh').disabled = busy || adding;
   urlInput.disabled = busy;
   nameInput.disabled = busy;
   modeInput.disabled = fieldInput.disabled = currencyInput.disabled = busy;
@@ -138,9 +150,44 @@ function renderDestination(next) {
   modeInput.value = next.destination?.mode ?? 'weekly';
   fieldInput.value = next.destination?.field ?? '';
   currencyInput.value = next.destination?.currency ?? 'USD';
+  byId('show-in-bar').checked = next.destination?.showInBar !== false;
+}
+
+function clearDraft() {
+  destinationDirty = false;
+  keyInput.value = '';
+  conceal();
+  closeConfirm();
+  fieldError('');
+  destinationFieldError('');
+  byId('delete-platform-confirm').hidden = true;
+}
+
+function renderList(platforms) {
+  const list = byId('platform-list');
+  list.replaceChildren();
+  for (const row of platforms) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = row.short;
+    button.title = row.tooltip;
+    button.setAttribute('aria-pressed', String(!adding && row.id === profileId));
+    button.addEventListener('click', () => {
+      if (busy) return;
+      adding = false;
+      clearDraft();
+      profileId = row.id;
+      return act(() => {}, { failure: '读取平台失败，请重试。' });
+    });
+    list.append(button);
+  }
 }
 
 function render(next) {
+  if (profileId && next.profileId && profileId !== next.profileId) clearDraft();
+  profileId = next.profileId;
+  renderList(next.platforms ?? []);
+  if (adding) next = { platforms: next.platforms, destination: null, seats: [], kind: 'unconfigured', title: '添加平台' };
   state = next;
   renderDestination(next);
   const facts = next.facts ?? {};
@@ -177,7 +224,7 @@ function render(next) {
 
 async function read() {
   const number = ++readNumber;
-  const next = await api.plugin.request('balance.snapshot', {});
+  const next = await api.plugin.request('balance.snapshot', target());
   if (number === readNumber) render(next);
 }
 
@@ -261,7 +308,12 @@ function saveDestination() {
       if (!/^[A-Z]{3}$/.test(currency)) throw new Shown('请填写三位币种代码，例如 USD。');
       Object.assign(destination, { mode: 'account', field, currency });
     }
-    await api.plugin.request('balance.configure', destination);
+    if (!byId('show-in-bar').checked) destination.showInBar = false;
+    const saved = adding ? await api.plugin.request('balance.add', destination)
+      : await api.plugin.request('balance.configure', target(destination));
+    adding = false;
+    profileId = saved.profileId;
+    ++readNumber;
     destinationDirty = false;
   }, {
     failure: '接口设置保存或刷新失败，请检查插件权限后重试。',
@@ -296,7 +348,7 @@ function changeCredential(remove) {
       }
       await api.host.call('secrets.set', { key: secretKey, value });
     }
-    await api.plugin.request('balance.credentialsChanged', {});
+    await api.plugin.request('balance.credentialsChanged', target());
   }, {
     failure: '密钥操作或刷新失败，请检查 Orca 加密存储和插件权限，然后重试。',
     success: remove ? '当前接口地址的密钥已删除。' : 'Key 已保存到 Orca 加密存储，查询结果见上方。',
@@ -314,6 +366,22 @@ byId('credentials').addEventListener('submit', event => {
   if (api && !byId('save').disabled) return changeCredential(false);
 });
 if (api) {
+  byId('add-platform').addEventListener('click', () => {
+    if (busy || adding || !state) return;
+    clearDraft();
+    adding = !!state.destination;
+    render(state);
+    byId('destination-url').focus();
+  });
+  byId('delete-platform').addEventListener('click', () => { byId('delete-platform-confirm').hidden = false; });
+  byId('delete-platform-no').addEventListener('click', () => { byId('delete-platform-confirm').hidden = true; });
+  byId('delete-platform-yes').addEventListener('click', () => act(async () => {
+    const next = await api.plugin.request('balance.remove', target());
+    ++readNumber;
+    clearDraft();
+    profileId = next.profileId;
+  }, { failure: '移除平台失败，请刷新后重试。' }));
+  byId('refresh-all').addEventListener('click', () => act(() => api.plugin.request('balance.refreshAll', {}), { failure: '刷新失败，请重试。' }));
   reveal.addEventListener('click', () => {
     const show = keyInput.type === 'password';
     keyInput.type = show ? 'text' : 'password';
@@ -332,9 +400,9 @@ if (api) {
     return changeCredential(true);
   });
   byId('refresh').addEventListener('click', () =>
-    act(() => api.plugin.request('balance.refresh', {}), { failure: '刷新失败，请重试。', focus: [byId('refresh')] }));
+    act(() => api.plugin.request('balance.refresh', target()), { failure: '刷新失败，请重试。', focus: [byId('refresh')] }));
   byId('choose').addEventListener('click', () =>
-    act(() => api.plugin.request('balance.selectSeat', { id: picker.value }), {
+    act(() => api.plugin.request('balance.selectSeat', target({ id: picker.value })), {
       failure: '席位保存失败，请刷新后重新选择。', success: '已切换到所选席位。', focus: [picker, byId('refresh')]
     }));
   picker.addEventListener('change', controls);
@@ -345,6 +413,7 @@ if (api) {
   }
   for (const input of [urlInput, nameInput, fieldInput, currencyInput]) input.addEventListener('input', editDestination);
   modeInput.addEventListener('change', editDestination);
+  byId('show-in-bar').addEventListener('change', editDestination);
   urlInput.addEventListener('change', () => { keyInput.value = ''; conceal(); controls(); });
   keyInput.addEventListener('input', () => { if (!keyError.hidden) fieldError(''); controls(); });
   api.plugin.on('balance.changed', () => { void read().catch(() => say('读取余额失败，请刷新。', 'danger')); });

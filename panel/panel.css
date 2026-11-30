@@ -122,3 +122,9 @@ button.danger { border-color: var(--danger); color: var(--danger); font-weight: 
   button.primary { border: 2px solid ButtonText; }
   :focus-visible { outline-color: Highlight; }
 }
+
+.platform-list { display: grid; gap: .375rem; }
+.platform-list button { text-align: start; overflow-wrap: anywhere; }
+.platform-list button[aria-pressed="true"] { border-color: var(--accent); }
+.pin { display: flex; align-items: center; gap: .5rem; margin-block: .5rem; }
+.pin input { width: auto; min-height: auto; }

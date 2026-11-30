@@ -283,3 +283,19 @@ test('the settings form persists the chosen account field and currency', async (
   assert.equal(elements['query-mode'].value, 'account');
   assert.equal(elements['balance-field'].value, 'data.available');
 });
+
+
+test('the overview lists all balances and adding a platform keeps the original entry', async () => {
+  const rows = [{ id: 'primary', short: '主账号 · 7天 $4.00' }, { id: 'second', short: '备用 · 余额 $2.50' }];
+  const { elements, requests } = frame({ ...snapshot(view('current', '$4.00', '余额')), profileId: 'primary', platforms: rows });
+  await settle();
+  assert.deepEqual(elements['platform-list'].children.map(button => button.textContent), rows.map(row => row.short));
+  elements['add-platform'].fire('click');
+  assert.equal(elements['destination-url'].value, '');
+  assert.equal(elements['model-key'].disabled, true);
+  elements['destination-url'].value = 'https://example.invalid/new';
+  elements['destination-url'].fire('input');
+  await elements.destination.fire('submit');
+  assert.ok(requests.some(([name, input]) => name === 'balance.add' && input.url === 'https://example.invalid/new'));
+  assert.ok(!requests.some(([name]) => name === 'balance.configure'));
+});

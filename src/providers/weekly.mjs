@@ -19,15 +19,16 @@ export function normalizeDestination(value) {
   const rawName = typeof value?.name === 'string' ? value.name.trim() : '';
   if (rawName.length > 80 || /[\u0000-\u001f\u007f]/.test(rawName)) throw new Error('显示名称格式无效。');
   const destination = { url: parsed.href, name: rawName || DEFAULT_DISPLAY_NAME };
+  if (value.showInBar === false) destination.showInBar = false;
   if (value.mode === 'account') return { ...destination, ...accountSettings(value) };
   if (value.mode && value.mode !== 'weekly') throw new Error('查询方式无效。');
   return destination;
 }
 
-export async function keyForDestination(destination) {
+export async function keyForDestination(destination, profileId = 'primary') {
   const { url } = normalizeDestination(destination);
   if (!globalThis.crypto?.subtle) throw new Error('当前环境无法为接口地址创建密钥隔离区。');
-  const bytes = new TextEncoder().encode(url);
+  const bytes = new TextEncoder().encode(profileId === 'primary' ? url : `${profileId}\n${url}`);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
   const suffix = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
   return `balance-key-${suffix}`;
