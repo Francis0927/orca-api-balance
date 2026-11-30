@@ -33,7 +33,7 @@ export default function activate(orca) {
   let queue = Promise.resolve();
   const subscriptions = [];
 
-  const destinationFacts = () => ({ station: destination?.name || DEFAULT_DISPLAY_NAME });
+  const destinationFacts = () => ({ station: destination?.name || DEFAULT_DISPLAY_NAME, mode: destination?.mode ?? 'weekly' });
 
   function snapshot() {
     return {
@@ -93,11 +93,17 @@ export default function activate(orca) {
         if (epoch !== generation || closed) return;
         if (!key) {
           balance = selected = null;
-          await publish(view('unconfigured', '未配置', '请在中转余额面板保存模型 Key。', [], destinationFacts()), epoch);
+          await publish(view('unconfigured', '未配置', '请在中转余额面板保存接口凭证。', [], destinationFacts()), epoch);
           return;
         }
         const next = await fetchBalance(destination, key, controller.signal);
         if (epoch !== generation || closed) return;
+        if (destination.mode === 'account') {
+          balance = selected = null;
+          const facts = { ...destinationFacts(), amount: next.display, amountLabel: '账户余额' };
+          await publish(view(next.kind, next.display, '账户余额', [['账户余额', next.display]], facts), epoch);
+          return;
+        }
         let choice = rememberedSeat(await orca.storage.get(SEAT_KEY), destination);
         if (epoch !== generation || closed) return;
         if (!choice && next.seats.length) {

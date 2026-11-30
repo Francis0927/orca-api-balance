@@ -3,6 +3,9 @@ const api = window.orca;
 const picker = byId('seat');
 const urlInput = byId('destination-url');
 const nameInput = byId('destination-name');
+const modeInput = byId('query-mode');
+const fieldInput = byId('balance-field');
+const currencyInput = byId('balance-currency');
 const destinationError = byId('destination-error');
 const keyInput = byId('model-key');
 const reveal = byId('reveal');
@@ -110,6 +113,8 @@ function controls() {
   byId('refresh').disabled = busy;
   urlInput.disabled = busy;
   nameInput.disabled = busy;
+  modeInput.disabled = fieldInput.disabled = currencyInput.disabled = busy;
+  byId('account-settings').hidden = modeInput.value !== 'account';
   byId('save-destination').disabled = busy || !urlInput.value.trim();
   keyInput.disabled = busy || !configured;
   reveal.disabled = busy || !configured;
@@ -130,6 +135,9 @@ function renderDestination(next) {
   if (destinationDirty) return;
   urlInput.value = next.destination?.url ?? '';
   nameInput.value = next.destination?.name ?? DEFAULT_DISPLAY_NAME;
+  modeInput.value = next.destination?.mode ?? 'weekly';
+  fieldInput.value = next.destination?.field ?? '';
+  currencyInput.value = next.destination?.currency ?? 'USD';
 }
 
 function render(next) {
@@ -246,6 +254,13 @@ function saveDestination() {
   destinationFieldError('');
   return act(async () => {
     const destination = normalizeDestination({ url: urlInput.value, name: nameInput.value });
+    if (modeInput.value === 'account') {
+      const field = fieldInput.value.trim();
+      const currency = currencyInput.value.trim().toUpperCase();
+      if (!/^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/.test(field)) throw new Shown('请填写以点分隔的余额字段，例如 data.balance。');
+      if (!/^[A-Z]{3}$/.test(currency)) throw new Shown('请填写三位币种代码，例如 USD。');
+      Object.assign(destination, { mode: 'account', field, currency });
+    }
     await api.plugin.request('balance.configure', destination);
     destinationDirty = false;
   }, {
@@ -292,7 +307,7 @@ function changeCredential(remove) {
 
 byId('destination').addEventListener('submit', event => {
   event.preventDefault();
-  if (api && !byId('save-destination').disabled) void saveDestination();
+  if (api && !byId('save-destination').disabled) return saveDestination();
 });
 byId('credentials').addEventListener('submit', event => {
   event.preventDefault();
@@ -323,11 +338,14 @@ if (api) {
       failure: '席位保存失败，请刷新后重新选择。', success: '已切换到所选席位。', focus: [picker, byId('refresh')]
     }));
   picker.addEventListener('change', controls);
-  for (const input of [urlInput, nameInput]) input.addEventListener('input', () => {
+  function editDestination() {
     destinationDirty = true;
     if (!destinationError.hidden) destinationFieldError('');
     controls();
-  });
+  }
+  for (const input of [urlInput, nameInput, fieldInput, currencyInput]) input.addEventListener('input', editDestination);
+  modeInput.addEventListener('change', editDestination);
+  urlInput.addEventListener('change', () => { keyInput.value = ''; conceal(); controls(); });
   keyInput.addEventListener('input', () => { if (!keyError.hidden) fieldError(''); controls(); });
   api.plugin.on('balance.changed', () => { void read().catch(() => say('读取余额失败，请刷新。', 'danger')); });
   if (typeof setInterval === 'function') setInterval(() => { if (state) renderDetails(); }, 30_000);

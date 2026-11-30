@@ -68,6 +68,7 @@ function frame(initial) {
     plugin: {
       async request(name, input) {
         requests.push([name, input]);
+        if (name === 'balance.configure') ctx.state = { ...ctx.state, destination: { ...input } };
         if (name === 'balance.selectSeat') ctx.state = snapshot(seatView(model, { id: input.id, confirmed: true }), model.seats, input.id);
         return ctx.state;
       },
@@ -261,4 +262,24 @@ test('a key containing inner whitespace is rejected before touching secure stora
   assert.ok(!elements['key-error'].textContent.includes('fixture'));
   assert.deepEqual(writes, []);
   assert.ok(!requests.some(([name]) => name === 'balance.credentialsChanged'));
+});
+
+
+test('the settings form persists the chosen account field and currency', async () => {
+  const { elements, requests } = frame();
+  await settle();
+  assert.equal(elements['account-settings'].hidden, true);
+  elements['query-mode'].value = 'account';
+  elements['query-mode'].fire('change');
+  assert.equal(elements['account-settings'].hidden, false);
+  await elements.destination.fire('submit');
+  assert.match(elements['destination-error'].textContent, /余额字段/);
+  assert.ok(!requests.some(([name]) => name === 'balance.configure'));
+  elements['balance-field'].value = 'data.available';
+  elements['balance-currency'].value = 'usd';
+  await elements.destination.fire('submit');
+  const [, configured] = requests.find(([name]) => name === 'balance.configure');
+  assert.deepEqual({ ...configured }, { ...destination, mode: 'account', field: 'data.available', currency: 'USD' });
+  assert.equal(elements['query-mode'].value, 'account');
+  assert.equal(elements['balance-field'].value, 'data.available');
 });

@@ -228,3 +228,25 @@ test('a new destination never receives the saved key for the previous URL', asyn
   assert.equal((await h.rpc('configure', destination)).kind, 'current');
   assert.equal(h.requests.length, 2);
 });
+
+
+test('account settings persist across activation and clear weekly seat and stale amount', async t => {
+  const h = host(t);
+  assert.equal((await h.rpc('refresh')).kind, 'current');
+  const config = { ...destination, mode: 'account', field: 'data.wallet', currency: 'USD' };
+  h.ctx.response = { success: true, code: 0, data: { wallet: 0 } };
+  const zero = await h.rpc('configure', config);
+  assert.equal(zero.short, '中转余额 · 余额 $0.00');
+  assert.equal(zero.seatId, null);
+  assert.deepEqual(zero.seats, []);
+  await deactivate();
+  activate(h.api);
+  h.ctx.response.data.wallet = '-1.25';
+  assert.equal((await h.rpc('refresh')).tone, 'danger');
+  h.ctx.response = { success: false, code: 401, data: { wallet: 100 } };
+  const denied = await h.rpc('refresh');
+  assert.equal(denied.facts.amount, null);
+  assert.equal(denied.short, '中转余额 · 余额 查询失败');
+  h.ctx.response = fixture('current');
+  assert.equal((await h.rpc('configure', destination)).kind, 'current');
+});

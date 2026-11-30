@@ -47,6 +47,17 @@
           <input id="destination-name" type="text" maxlength="80" autocomplete="off" spellcheck="false"
                  placeholder="显示名称" value="中转余额" required>
         </div>
+        <label for="query-mode">查询方式</label>
+        <select id="query-mode">
+          <option value="weekly">七天席位余额</option>
+          <option value="account">账户余额（JSON 字段）</option>
+        </select>
+        <div id="account-settings" hidden>
+          <label for="balance-field">余额字段路径</label>
+          <input id="balance-field" placeholder="data.balance" maxlength="256" spellcheck="false">
+          <label for="balance-currency">币种</label>
+          <input id="balance-currency" value="USD" maxlength="3" spellcheck="false">
+        </div>
         <p id="destination-error" class="field-error small" role="alert" hidden></p>
         <p id="destination-help" class="muted small">仅支持 HTTPS。更换地址后，原地址的 Key 不会发送到新地址；请为新地址单独保存 Key。</p>
         <div class="actions">
@@ -56,17 +67,17 @@
     </section>
 
     <section aria-labelledby="key-label">
-      <h2><label for="model-key" id="key-label">模型 API Key</label></h2>
+      <h2><label for="model-key" id="key-label">接口凭证</label></h2>
       <p id="key-state" class="small" hidden></p>
       <form id="credentials" autocomplete="off" novalidate>
         <div class="field">
           <input id="model-key" type="password" autocomplete="off" spellcheck="false"
-                 autocapitalize="none" placeholder="粘贴新的模型 Key" required
+                 autocapitalize="none" placeholder="粘贴 API Key 或登录令牌" required
                  aria-describedby="key-help key-error">
           <button id="reveal" type="button" aria-controls="model-key" aria-pressed="false">显示</button>
         </div>
         <p id="key-error" class="field-error small" role="alert" hidden></p>
-        <p id="key-help" class="muted small">Key 会保存到 Orca 加密存储并绑定当前接口地址；输入框随后清空，面板不会再显示 Key。</p>
+        <p id="key-help" class="muted small">只粘贴凭证本身。插件会添加 Bearer 前缀，并将凭证按接口地址保存在 Orca 加密存储中。</p>
         <div class="actions">
           <button id="save" type="submit" class="primary" disabled>保存密钥</button>
           <button id="remove" type="button" disabled>删除密钥</button>
