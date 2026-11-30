@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url)));
+const { default: activate, deactivate } = await import(new URL('../' + manifest.main, import.meta.url));
+function fixture(name) {
+  return JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url)));
+}
+const destination = { url: 'https://example.invalid/balance', name: '中转余额' };
+const { keyForDestination } = await import('../src/providers/weekly.mjs');
+const secretSlot = await keyForDestination(destination);
+const demoKey = 'fixture-placeholder';
+
+function host(t, options = {}) {
+  const panels = new Map();
+  const commands = new Map();
+  const data = new Map([['balance.destination', destination]]);
+  const statusBar = [];
+  const posts = [];
+  const requests = [];
+  const ctx = { key: demoKey, protection: 'os-keyring', response: fixture('current'), ...options };
+  function register(map, id, handler) {
+    map.set(id, handler);
+    return { dispose() { map.delete(id); } };
+  }
+  const api = {
+    panels: { handle: (id, fn) => register(panels, id, fn), post: (id, payload) => posts.push({ id, payload }) },
+    commands: { register: (id, fn) => register(commands, id, fn) },
+    storage: { get: async key => data.get(key) ?? null, set: async (key, value) => { data.set(key, structuredClone(value)); } },
+    host: {
+      async call(method, params) {
+        switch (method) {
+          case 'secrets.protection': return { status: ctx.protection };
+          case 'secrets.get':
+            assert.deepEqual(params, { key: secretSlot });
+            return { value: ctx.key };
+          case 'statusBar.update':
+            assert.equal(params.id, manifest.contributes.statusBarItems[0].id);
+            statusBar.push(params);
+            return { ok: true };
+          default: throw new Error('Unexpected host method: ' + method);
+        }
+      }
+    }
+  };
+  const timer = {};
+  t.mock.method(globalThis, 'setInterval', (fn, ms) => {
+    assert.equal(ms, 600000);
+    timer.fn = fn;
+    return timer;
+  });
+  const clear = t.mock.method(globalThis, 'clearInterval', token => assert.equal(token, timer));
+  const network = t.mock.method(globalThis, 'fetch', async (_url, { headers }) => {
+    requests.push(headers.Authorization);
+    return Response.json(ctx.response);
+  });
+  const rpc = (method, input = {}) => panels.get('balance.' + method)(input);
+  activate(api);
+  t.after(async () => {
+    await deactivate();
+    assert.equal(commands.size, 0);
+    assert.equal(panels.size, 0);
+    assert.ok(clear.mock.callCount() >= 1);
+    assert.ok(!JSON.stringify([statusBar, posts, [...data]]).includes(demoKey));
+  });
+  return { api, data, commands, ctx, statusBar, posts, requests, timer, network, rpc };
+}
+
+test('real manifest entry starts, polls every ten minutes, posts updates and implements the status bar command', async t => {
+  const h = host(t);
+  assert.equal((await h.rpc('refresh')).short, '中转余额 · 7天 $43.7');
+  assert.equal(h.requests.length, 1);
+  h.ctx.response.seats[0].windows['7d'].remaining_usd = '0.00000000';
+  h.timer.fn();
+  await h.rpc('refresh');
+  assert.equal(h.statusBar.at(-1).text, '中转余额 · 7天 $0.0');
+  assert.equal(h.statusBar.at(-1).tone, 'warning');
+  assert.equal(h.requests.length, 2);
+  h.ctx.response.seats[0].windows['7d'].remaining_usd = '-0.25000000';
+  const command = manifest.contributes.statusBarItems[0].command;
+  assert.equal(await h.commands.get(command)(), '中转余额 · 7天 -$0.3');
+  assert.equal(h.statusBar.at(-1).tone, 'danger');
+  assert.ok(h.posts.every(post => post.id === 'balance.changed'));
+  assert.ok(!JSON.stringify(h.rpc('snapshot')).includes(demoKey));
+});
+
+test('a sole seat is bound across restarts, expansion to multiple requires confirmation; disappearing never switches', async t => {
+  const h = host(t);
+  const initial = await h.rpc('refresh');
+  const id = initial.seatId;
+  const many = fixture('multiple');
+  many.seats[0].seat_id = id;
+  h.ctx.response = many;
+  const choose = await h.rpc('refresh');
+  assert.equal(choose.kind, 'choose');
+  assert.equal(choose.seatId, null);
+  assert.equal(choose.seats.length, 2);
+  const confirmed = await h.rpc('selectSeat', { id: '2103' });
+  assert.equal(confirmed.kind, 'config');
+  h.ctx.response = fixture('empty');
+  assert.equal((await h.rpc('refresh')).kind, 'empty');
+  await deactivate();
+  activate(h.api);
+  h.ctx.response = fixture('current');
+  const missing = await h.rpc('refresh');
+  assert.equal(missing.kind, 'missing');
+  assert.equal(missing.seatId, null);
+  await assert.rejects(() => h.rpc('selectSeat', { id: '2103' }));
+  assert.equal(h.rpc('snapshot').kind, 'missing');
+  assert.equal((await h.rpc('selectSeat', { id })).kind, 'current');
+});
+
+test('an unresolved choice survives timing changes, reorderings and worker restart', async t => {
+  const h = host(t, { response: fixture('multiple') });
+  assert.equal((await h.rpc('refresh')).kind, 'choose');
+  h.ctx.response.seats.reverse();
+  assert.equal((await h.rpc('refresh')).seatId, null);
+  h.ctx.response.seats.pop();
+  await deactivate();
+  activate(h.api);
+  assert.equal((await h.rpc('refresh')).kind, 'choose');
+  assert.equal((await h.rpc('selectSeat', { id: '2103' })).seatId, '2103');
+});
+
+test('blocked secure storage, missing key, HTTP failure and unknown schema clear displayed balances', async t => {
+  const h = host(t, { protection: 'unavailable' });
+  assert.match((await h.rpc('refresh')).title, /密钥保护不可用/);
+  assert.equal(h.network.mock.callCount(), 0);
+  h.ctx.protection = 'os-keyring';
+  h.ctx.key = null;
+  assert.equal((await h.rpc('credentialsChanged')).kind, 'unconfigured');
+  assert.equal(h.network.mock.callCount(), 0);
+  h.ctx.key = demoKey;
+  assert.equal((await h.rpc('credentialsChanged')).kind, 'current');
+  h.ctx.response.schema_version = 2;
+  assert.equal((await h.rpc('refresh')).kind, 'unknown');
+  h.network.mock.mockImplementation(async () => Response.json({ code: 'INVALID_CREDENTIAL', message: demoKey }, { status: 401 }));
+  const error = await h.rpc('refresh');
+  assert.equal(error.kind, 'error');
+  assert.equal(error.tone, 'danger');
+  assert.equal(error.facts.amount, null);
+  assert.equal(error.facts.asOf, null);
+  assert.match(error.title, /HTTP 401/);
+  assert.doesNotMatch(error.tooltip, /\$|fixture-placeholder/);
+  assert.deepEqual(error.seats, []);
+});
+
+test('coalesces overlapping refreshes and discards a late previous-key response', async t => {
+  const h = host(t);
+  await h.rpc('refresh');
+  const started = Promise.withResolvers();
+  const deferred = Promise.withResolvers();
+  let signal;
+  h.network.mock.mockImplementationOnce(async (_url, options) => {
+    signal = options.signal;
+    started.resolve();
+    return deferred.promise;
+  });
+  const first = h.rpc('refresh');
+  const second = h.rpc('refresh');
+  await started.promise;
+  h.ctx.key = null;
+  const changed = h.rpc('credentialsChanged');
+  assert.ok(signal.aborted);
+  assert.equal(h.rpc('snapshot').kind, 'loading');
+  deferred.resolve(Response.json(fixture('multiple')));
+  await Promise.all([first, second, changed]);
+  assert.equal(h.network.mock.callCount(), 2);
+  assert.equal(h.rpc('snapshot').kind, 'unconfigured');
+  assert.ok(h.statusBar.every(item => !item.text.includes('请选择席位')));
+});
+
+test('a storage failure cannot present an unremembered seat as selected', async t => {
+  const h = host(t);
+  h.api.storage.set = async () => { throw new Error(demoKey); };
+  const state = await h.rpc('refresh');
+  assert.equal(state.kind, 'error');
+  assert.doesNotMatch(state.tooltip, /\$|fixture-placeholder/);
+  h.api.storage.get = async key => key === 'balance.destination' ? destination : { destination: destination.url, unexpected: 'data' };
+  assert.equal((await h.rpc('refresh')).kind, 'choose');
+  await assert.rejects(() => h.rpc('selectSeat', { id: h.rpc('snapshot').seats[0].id }), /无法保存席位/);
+  assert.equal(h.rpc('snapshot').kind, 'choose');
+});
+
+test('snapshot carries the status bar tone and reports a failed status bar update instead of hiding it', async t => {
+  const h = host(t);
+  const ok = await h.rpc('refresh');
+  assert.equal(ok.tone, h.statusBar.at(-1).tone);
+  assert.equal(ok.facts.amount, '$43.7');
+  assert.equal(ok.facts.statusBar, null);
+  const call = h.api.host.call;
+  h.api.host.call = async (method, params) => {
+    if (method === 'statusBar.update') throw new Error('unavailable');
+    return call(method, params);
+  };
+  const failed = await h.rpc('refresh');
+  assert.equal(failed.facts.statusBar, '更新失败，请手动刷新。');
+  assert.deepEqual(failed.rows.at(-1), ['状态栏', '更新失败，请手动刷新。']);
+});
+
+test('deactivation aborts the request, releases handlers and prevents late updates', async t => {
+  const h = host(t);
+  const started = Promise.withResolvers();
+  h.network.mock.mockImplementation(async (_url, options) => {
+    started.resolve();
+    return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  });
+  await started.promise;
+  await deactivate();
+  assert.equal(h.statusBar.length, 0);
+  assert.equal(h.posts.length, 0);
+});
+
+
+test('a new destination never receives the saved key for the previous URL', async t => {
+  const h = host(t);
+  assert.equal((await h.rpc('refresh')).kind, 'current');
+  const call = h.api.host.call;
+  h.api.host.call = (method, params) => method === 'secrets.get' && params.key !== secretSlot
+    ? { value: null } : call(method, params);
+  const other = { name: '备用', url: 'https://other.example.invalid/balance' };
+  const changed = await h.rpc('configure', other);
+  assert.equal(changed.kind, 'unconfigured');
+  assert.equal(changed.destination.url, other.url);
+  assert.equal(h.requests.length, 1);
+  await assert.rejects(() => h.rpc('configure', { url: 'http://example.invalid/' }), /HTTPS/);
+  assert.equal((await h.rpc('configure', destination)).kind, 'current');
+  assert.equal(h.requests.length, 2);
+});

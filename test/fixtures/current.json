@@ -1,0 +1,24 @@
+{
+  "object": "weekly.balance",
+  "schema_version": 1,
+  "as_of": "2034-05-06T09:08:07.654321Z",
+  "group_id": "42",
+  "status": "ok",
+  "seats": [{
+    "contract_id": "701",
+    "seat_id": "2101",
+    "seat_no": 1,
+    "windows": {
+      "5h": {
+        "status": "current", "source": "window_ledger",
+        "remaining_usd": "12.45000000", "total_usd": "18.00000000",
+        "window_id": "801", "resets_at": "2034-05-06T12:00:00Z", "valid_until": "2034-05-06T12:00:00Z"
+      },
+      "7d": {
+        "status": "current", "source": "window_ledger",
+        "remaining_usd": "43.65000000", "total_usd": "81.25000000",
+        "window_id": "802", "resets_at": "2034-05-09T01:30:00Z", "valid_until": "2034-05-09T01:30:00Z"
+      }
+    }
+  }]
+}

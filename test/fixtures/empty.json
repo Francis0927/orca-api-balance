@@ -1,0 +1,8 @@
+{
+  "object": "weekly.balance",
+  "schema_version": 1,
+  "as_of": "2034-05-06T09:08:07.654321Z",
+  "group_id": "42",
+  "status": "no_active_seats",
+  "seats": []
+}

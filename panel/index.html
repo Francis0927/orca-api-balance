@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>中转余额 · Orca API Balance</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>中转余额</h1>
+      <p id="station" class="muted">中转余额</p>
+    </header>
+
+    <section id="summary" class="summary" data-tone="neutral" aria-labelledby="status" aria-busy="true" tabindex="-1">
+      <div role="status" aria-atomic="true">
+        <p id="status" class="state">正在读取余额…</p>
+        <div id="amount-block" hidden>
+          <p id="amount-label" class="muted small">7 天剩余</p>
+          <p id="amount" class="amount"></p>
+        </div>
+      </div>
+      <dl id="details"></dl>
+      <p id="hint" class="hint" hidden></p>
+      <button id="refresh" type="button" disabled>立即刷新</button>
+    </section>
+
+    <section id="seat-section" hidden aria-labelledby="seat-label">
+      <h2><label for="seat" id="seat-label">显示的席位</label></h2>
+      <p id="seat-help" class="muted small">按租约、席位序号和 ID 核对后再确认。</p>
+      <select id="seat" aria-describedby="seat-help seat-full"></select>
+      <p id="seat-full" class="token small" hidden></p>
+      <button id="choose" type="button" disabled>使用所选席位</button>
+    </section>
+
+    <section aria-labelledby="destination-label">
+      <h2 id="destination-label">余额接口</h2>
+      <form id="destination" autocomplete="off" novalidate>
+        <div class="field">
+          <input id="destination-url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                 autocapitalize="none" placeholder="https://example.com/balance" required
+                 aria-describedby="destination-help destination-error">
+        </div>
+        <div class="field">
+          <input id="destination-name" type="text" maxlength="80" autocomplete="off" spellcheck="false"
+                 placeholder="显示名称" value="中转余额" required>
+        </div>
+        <p id="destination-error" class="field-error small" role="alert" hidden></p>
+        <p id="destination-help" class="muted small">仅支持 HTTPS。更换地址后，原地址的 Key 不会发送到新地址；请为新地址单独保存 Key。</p>
+        <div class="actions">
+          <button id="save-destination" type="submit" class="primary" disabled>保存接口设置</button>
+        </div>
+      </form>
+    </section>
+
+    <section aria-labelledby="key-label">
+      <h2><label for="model-key" id="key-label">模型 API Key</label></h2>
+      <p id="key-state" class="small" hidden></p>
+      <form id="credentials" autocomplete="off" novalidate>
+        <div class="field">
+          <input id="model-key" type="password" autocomplete="off" spellcheck="false"
+                 autocapitalize="none" placeholder="粘贴新的模型 Key" required
+                 aria-describedby="key-help key-error">
+          <button id="reveal" type="button" aria-controls="model-key" aria-pressed="false">显示</button>
+        </div>
+        <p id="key-error" class="field-error small" role="alert" hidden></p>
+        <p id="key-help" class="muted small">Key 会保存到 Orca 加密存储并绑定当前接口地址；输入框随后清空，面板不会再显示 Key。</p>
+        <div class="actions">
+          <button id="save" type="submit" class="primary" disabled>保存密钥</button>
+          <button id="remove" type="button" disabled>删除密钥</button>
+        </div>
+        <div id="remove-confirm" class="confirm" role="group" aria-labelledby="remove-confirm-text" hidden>
+          <p id="remove-confirm-text" class="small">删除后无法查询余额，状态栏将显示“未配置”。此操作不能撤销。</p>
+          <div class="actions">
+            <button id="remove-yes" type="button" class="danger">确认删除</button>
+            <button id="remove-no" type="button">取消</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <p id="notice" class="small" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

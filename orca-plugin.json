@@ -1,0 +1,26 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "api-balance",
+  "name": "Orca API Balance",
+  "version": "1.0.2",
+  "description": "查看自定义接口返回的席位七天剩余余额。",
+  "engines": { "orca": ">=1.4.277" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "capabilities": [
+    { "kind": "secrets:own" },
+    { "kind": "storage:own" }
+  ],
+  "contributes": {
+    "commands": [{ "id": "refresh", "title": "中转余额：立即刷新" }],
+    "panels": [{ "id": "balance", "title": "中转余额", "entry": "panel/index.html", "icon": "gauge" }],
+    "statusBarItems": [{
+      "id": "weekly",
+      "text": "中转余额 · 未配置",
+      "tooltip": "打开中转余额面板配置接口",
+      "command": "refresh"
+    }]
+  }
+}

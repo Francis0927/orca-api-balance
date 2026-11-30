@@ -1,0 +1,339 @@
+const byId = id => document.getElementById(id);
+const api = window.orca;
+const picker = byId('seat');
+const urlInput = byId('destination-url');
+const nameInput = byId('destination-name');
+const destinationError = byId('destination-error');
+const keyInput = byId('model-key');
+const reveal = byId('reveal');
+const keyError = byId('key-error');
+const confirmBox = byId('remove-confirm');
+const notice = byId('notice');
+const summary = byId('summary');
+const STALE_MS = 20 * 60_000; // Two missed 10-minute polls.
+const DEFAULT_DISPLAY_NAME = '中转余额';
+
+// Kinds in which the worker read a stored Key and the interface answered.
+const keyVerified = new Set(['current', 'zero', 'negative', 'ledger', 'config', 'unknown', 'empty', 'choose', 'missing']);
+const hints = {
+  loading: '正在查询，请稍候。',
+  unconfigured: '先保存 HTTPS 余额接口地址，再为该地址保存 Key。',
+  choose: '查到多个席位，请在下方选择要显示的席位。',
+  missing: '状态栏不会自动切换席位，请在下方重新确认。',
+  empty: '查询成功，当前没有有效席位。获得席位后点击“立即刷新”。',
+  ledger: '新账本尚未生成，金额和重置时间均来自旧账本。稍后刷新可获取新账本。',
+  config: '服务器仅有席位配置，首份账本的剩余金额尚不可用，请稍后刷新。',
+  unknown: '为避免误导，未显示金额。请稍后刷新；持续出现时可能是接口格式已变化。',
+  error: '未显示金额。按上方原因处理后点击“立即刷新”。'
+};
+
+class Shown extends Error {}
+let state = null;
+let busy = false;
+let confirming = false;
+let shownSeat = null;
+let readNumber = 0;
+let destinationDirty = false;
+
+function age(utc) {
+  const time = typeof utc === 'string' ? Date.parse(utc.replace(/(\.\d{3})\d+Z$/, '$1Z')) : NaN;
+  if (!Number.isFinite(time)) return null;
+  const ms = Date.now() - time;
+  if (ms < -60_000) return null; // The local clock is behind the server; do not guess.
+  const minutes = Math.floor(Math.max(ms, 0) / 60_000);
+  const text = minutes < 1 ? '不到 1 分钟前'
+    : minutes < 60 ? `约 ${minutes} 分钟前`
+    : minutes < 1440 ? `约 ${Math.floor(minutes / 60)} 小时前`
+    : `约 ${Math.floor(minutes / 1440)} 天前`;
+  const stale = ms > STALE_MS;
+  return { text: stale ? `${text} · 可能已过时，可立即刷新` : text, stale };
+}
+
+function normalizeDestination(value) {
+  const rawUrl = typeof value?.url === 'string' ? value.url.trim() : '';
+  if (!rawUrl) throw new Shown('请输入 HTTPS 余额接口地址。');
+  let parsed;
+  try { parsed = new URL(rawUrl); }
+  catch { throw new Shown('余额接口地址格式无效。'); }
+  if (parsed.protocol !== 'https:') throw new Shown('余额接口必须使用 HTTPS。');
+  if (parsed.username || parsed.password) throw new Shown('余额接口地址不能包含用户名或密码。');
+  if (parsed.hash) throw new Shown('余额接口地址不能包含片段。');
+  const rawName = typeof value?.name === 'string' ? value.name.trim() : '';
+  if (rawName.length > 80 || /[\u0000-\u001f\u007f]/.test(rawName)) throw new Shown('显示名称格式无效。');
+  return { url: parsed.href, name: rawName || DEFAULT_DISPLAY_NAME };
+}
+
+async function keyForDestination(destination) {
+  if (!globalThis.crypto?.subtle) throw new Shown('当前环境无法为接口地址创建密钥隔离区。');
+  const bytes = new TextEncoder().encode(destination.url);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  const suffix = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+  return `balance-key-${suffix}`;
+}
+
+function renderDetails() {
+  const facts = state?.facts ?? {};
+  const details = byId('details');
+  details.replaceChildren();
+  const add = (label, value, extra) => {
+    if (!value) return;
+    const term = document.createElement('dt');
+    const data = document.createElement('dd');
+    term.textContent = label;
+    data.textContent = value;
+    if (extra) data.append(extra);
+    details.append(term, data);
+  };
+  const old = state?.kind === 'ledger' ? '旧账本' : '';
+  add(facts.totalLabel, facts.total);
+  add(`${old || '账本'}有效至（北京时间）`, facts.validUntil);
+  add(`${old}重置（北京时间）`, facts.reset);
+  const fresh = age(facts.asOfUtc);
+  let note;
+  if (fresh) {
+    note = document.createElement('span');
+    note.className = 'age';
+    note.textContent = fresh.text;
+    if (fresh.stale) note.dataset.stale = '';
+  }
+  add('数据时间（北京时间）', facts.asOf, note);
+  add('席位', facts.seat);
+  add('状态栏', facts.statusBar);
+}
+
+function hasSavedDestination() {
+  return !!state?.destination && !destinationDirty;
+}
+
+function controls() {
+  const configured = hasSavedDestination();
+  byId('refresh').disabled = busy;
+  urlInput.disabled = busy;
+  nameInput.disabled = busy;
+  byId('save-destination').disabled = busy || !urlInput.value.trim();
+  keyInput.disabled = busy || !configured;
+  reveal.disabled = busy || !configured;
+  byId('save').disabled = busy || !configured || !keyInput.value.trim();
+  byId('remove').disabled = busy || confirming || !configured || state?.kind === 'unconfigured';
+  byId('remove-yes').disabled = busy;
+  byId('remove-no').disabled = busy;
+  picker.disabled = busy;
+  byId('choose').disabled = busy || !picker.value || picker.value === shownSeat;
+  summary.setAttribute('aria-busy', String(busy || !state || state.kind === 'loading'));
+  const chosen = state?.seats.find(seat => seat.id === picker.value);
+  const full = byId('seat-full');
+  full.hidden = !chosen;
+  full.textContent = chosen ? `已选：${chosen.label}` : '';
+}
+
+function renderDestination(next) {
+  if (destinationDirty) return;
+  urlInput.value = next.destination?.url ?? '';
+  nameInput.value = next.destination?.name ?? DEFAULT_DISPLAY_NAME;
+}
+
+function render(next) {
+  state = next;
+  renderDestination(next);
+  const facts = next.facts ?? {};
+  byId('station').textContent = facts.station || next.destination?.name || DEFAULT_DISPLAY_NAME;
+  summary.dataset.tone = next.tone ?? 'neutral';
+  byId('status').textContent = next.title;
+  byId('amount-block').hidden = !facts.amount;
+  // The state title already names the 7-day balance; only label the amount when it adds meaning (old ledger).
+  const amountLabel = byId('amount-label');
+  amountLabel.textContent = facts.amountLabel ?? '';
+  amountLabel.hidden = !facts.amountLabel || ['current', 'zero', 'negative'].includes(next.kind);
+  byId('amount').textContent = facts.amount ?? '';
+  renderDetails();
+  const hint = byId('hint');
+  hint.textContent = hints[next.kind] ?? '';
+  hint.hidden = !hint.textContent;
+
+  const keyState = byId('key-state');
+  keyState.textContent = !next.destination ? '请先保存接口设置。'
+    : next.kind === 'unconfigured' ? '尚未保存当前接口地址的 Key。'
+      : keyVerified.has(next.kind) ? '已保存当前接口地址的 Key，出于安全考虑不显示内容。输入新 Key 可替换。' : '';
+  keyState.hidden = !keyState.textContent;
+  if (!next.destination || next.kind === 'unconfigured') closeConfirm();
+
+  const draft = picker.value;
+  const hasDraft = draft && draft !== shownSeat && next.seats.some(seat => seat.id === draft);
+  shownSeat = next.seatId;
+  picker.replaceChildren(new Option('请选择席位', ''));
+  for (const { id, label } of next.seats) picker.add(new Option(label, id));
+  picker.value = hasDraft ? draft : shownSeat ?? '';
+  byId('seat-section').hidden = next.seats.length === 0 || (next.seats.length === 1 && !!shownSeat);
+  controls();
+}
+
+async function read() {
+  const number = ++readNumber;
+  const next = await api.plugin.request('balance.snapshot', {});
+  if (number === readNumber) render(next);
+}
+
+function say(text, tone) {
+  notice.textContent = text;
+  if (tone) notice.dataset.tone = tone; else delete notice.dataset.tone;
+}
+
+function setFieldError(element, input, text) {
+  element.textContent = text;
+  element.hidden = !text;
+  if (text) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+}
+
+function fieldError(text) {
+  setFieldError(keyError, keyInput, text);
+}
+
+function destinationFieldError(text) {
+  setFieldError(destinationError, urlInput, text);
+}
+
+function focusFirst(...elements) {
+  for (const element of elements) {
+    if (element && !element.disabled && !element.hidden) { element.focus?.(); return; }
+  }
+}
+
+async function act(work, { failure, success = '', field = null, focus = [] }) {
+  if (busy) return;
+  busy = true;
+  controls();
+  say('处理中…');
+  try {
+    await work();
+    await read();
+    say(success);
+  } catch (error) {
+    const message = error instanceof Shown ? error.message : failure;
+    if (field === 'key') { fieldError(message); say(''); }
+    else if (field === 'destination') { destinationFieldError(message); say(''); }
+    else say(message, 'danger');
+  } finally {
+    busy = false;
+    controls();
+    // Keep keyboard focus when the control that started the action is now disabled or hidden.
+    const active = document.activeElement;
+    if (!active || active === document.body || active.disabled || active.hidden) focusFirst(...focus, summary);
+  }
+}
+
+function conceal() {
+  keyInput.type = 'password';
+  reveal.textContent = '显示';
+  reveal.setAttribute('aria-pressed', 'false');
+}
+
+function openConfirm() {
+  confirming = true;
+  confirmBox.hidden = false;
+  controls();
+  byId('remove-yes').focus?.();
+}
+
+function closeConfirm() {
+  if (!confirming) return false;
+  confirming = false;
+  confirmBox.hidden = true;
+  controls();
+  return true;
+}
+
+function saveDestination() {
+  destinationFieldError('');
+  return act(async () => {
+    const destination = normalizeDestination({ url: urlInput.value, name: nameInput.value });
+    await api.plugin.request('balance.configure', destination);
+    destinationDirty = false;
+  }, {
+    failure: '接口设置保存或刷新失败，请检查插件权限后重试。',
+    success: '接口设置已保存。请为该接口地址保存 Key。',
+    field: 'destination',
+    focus: [keyInput, urlInput]
+  });
+}
+
+function currentDestination() {
+  if (!hasSavedDestination()) throw new Shown('请先保存接口设置。');
+  return state.destination;
+}
+
+function changeCredential(remove) {
+  fieldError('');
+  return act(async () => {
+    const destination = currentDestination();
+    const secretKey = await keyForDestination(destination);
+    if (remove) {
+      keyInput.value = '';
+      await api.host.call('secrets.delete', { key: secretKey });
+    } else {
+      const value = keyInput.value.trim();
+      keyInput.value = '';
+      conceal();
+      if (!value) throw new Shown('请先输入 Key。');
+      if (/\s/.test(value)) throw new Shown('Key 中不能有空格或换行，请重新复制后粘贴。未保存。');
+      const protection = await api.host.call('secrets.protection', {});
+      if (protection.status !== 'os-keyring') {
+        throw new Shown('Orca 加密存储不可用（需要系统密钥保护），未保存 Key。请检查 Windows 登录会话后重试。');
+      }
+      await api.host.call('secrets.set', { key: secretKey, value });
+    }
+    await api.plugin.request('balance.credentialsChanged', {});
+  }, {
+    failure: '密钥操作或刷新失败，请检查 Orca 加密存储和插件权限，然后重试。',
+    success: remove ? '当前接口地址的密钥已删除。' : 'Key 已保存到 Orca 加密存储，查询结果见上方。',
+    field: 'key',
+    focus: remove ? [byId('remove'), keyInput] : [keyInput]
+  });
+}
+
+byId('destination').addEventListener('submit', event => {
+  event.preventDefault();
+  if (api && !byId('save-destination').disabled) void saveDestination();
+});
+byId('credentials').addEventListener('submit', event => {
+  event.preventDefault();
+  if (api && !byId('save').disabled) return changeCredential(false);
+});
+if (api) {
+  reveal.addEventListener('click', () => {
+    const show = keyInput.type === 'password';
+    keyInput.type = show ? 'text' : 'password';
+    reveal.textContent = show ? '隐藏' : '显示';
+    reveal.setAttribute('aria-pressed', String(show));
+  });
+  byId('remove').addEventListener('click', openConfirm);
+  byId('remove-no').addEventListener('click', () => { closeConfirm(); focusFirst(byId('remove')); });
+  confirmBox.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    if (closeConfirm()) focusFirst(byId('remove'));
+  });
+  byId('remove-yes').addEventListener('click', () => {
+    if (!closeConfirm()) return;
+    return changeCredential(true);
+  });
+  byId('refresh').addEventListener('click', () =>
+    act(() => api.plugin.request('balance.refresh', {}), { failure: '刷新失败，请重试。', focus: [byId('refresh')] }));
+  byId('choose').addEventListener('click', () =>
+    act(() => api.plugin.request('balance.selectSeat', { id: picker.value }), {
+      failure: '席位保存失败，请刷新后重新选择。', success: '已切换到所选席位。', focus: [picker, byId('refresh')]
+    }));
+  picker.addEventListener('change', controls);
+  for (const input of [urlInput, nameInput]) input.addEventListener('input', () => {
+    destinationDirty = true;
+    if (!destinationError.hidden) destinationFieldError('');
+    controls();
+  });
+  keyInput.addEventListener('input', () => { if (!keyError.hidden) fieldError(''); controls(); });
+  api.plugin.on('balance.changed', () => { void read().catch(() => say('读取余额失败，请刷新。', 'danger')); });
+  if (typeof setInterval === 'function') setInterval(() => { if (state) renderDetails(); }, 30_000);
+  controls();
+  void read().catch(() => say('读取余额失败，请刷新。', 'danger'));
+} else {
+  byId('status').textContent = '请在 Orca 桌面端打开此面板。';
+  summary.setAttribute('aria-busy', 'false');
+}

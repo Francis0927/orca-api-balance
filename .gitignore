@@ -1,0 +1,15 @@
+.local-git/
+.references/
+.agents/
+.aws/
+.codex/
+node_modules/
+coverage/
+.env
+.env.*
+*.log
+*.pem
+*.key
+.DS_Store
+Thumbs.db
+.orca/

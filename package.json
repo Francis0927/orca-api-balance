@@ -1,0 +1,17 @@
+{
+  "name": "orca-api-balance",
+  "version": "1.0.2",
+  "private": true,
+  "description": "Orca API Balance（中转余额）· Windows Orca 桌面端的七天余额插件",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Lazarus-glhf/orca-api-balance.git"
+  },
+  "author": "Lazarus-glhf",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "validate:plugin": "orca plugin validate ."
+  },
+  "engines": { "node": ">=22" }
+}

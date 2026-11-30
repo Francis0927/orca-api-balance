@@ -1,0 +1,59 @@
+{
+  "object": "weekly.balance",
+  "schema_version": 1,
+  "as_of": "2034-05-06T09:08:07.654321Z",
+  "group_id": "42",
+  "status": "ok",
+  "seats": [
+    {
+      "contract_id": "701",
+      "seat_id": "2102",
+      "seat_no": 1,
+      "windows": {
+        "5h": {
+          "status": "current",
+          "source": "window_ledger",
+          "remaining_usd": "12.45000000",
+          "total_usd": "18.00000000",
+          "window_id": "801",
+          "resets_at": "2034-05-06T12:00:00Z",
+          "valid_until": "2034-05-06T12:00:00Z"
+        },
+        "7d": {
+          "status": "pending_refresh",
+          "source": "window_ledger",
+          "remaining_usd": "51.40000000",
+          "total_usd": "81.25000000",
+          "window_id": "802",
+          "resets_at": "2034-05-06T09:00:00Z",
+          "valid_until": "2034-05-06T09:00:00Z"
+        }
+      }
+    },
+    {
+      "contract_id": "702",
+      "seat_id": "2103",
+      "seat_no": 1,
+      "windows": {
+        "5h": {
+          "status": "disabled",
+          "source": null,
+          "remaining_usd": null,
+          "total_usd": null,
+          "window_id": null,
+          "resets_at": null,
+          "valid_until": null
+        },
+        "7d": {
+          "status": "pending_refresh",
+          "source": "seat_config",
+          "remaining_usd": null,
+          "total_usd": "64.40000000",
+          "window_id": null,
+          "resets_at": null,
+          "valid_until": null
+        }
+      }
+    }
+  ]
+}
