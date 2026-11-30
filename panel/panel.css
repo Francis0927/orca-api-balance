@@ -57,7 +57,7 @@ button.platform {
 button.platform[aria-pressed="true"] {
   background: var(--accent-soft);
   border-color: var(--accent);
-  box-shadow: inset .1875rem 0 0 var(--accent);
+
 }
 .platform .dot {
   flex: none; inline-size: .5rem; block-size: .5rem; border-radius: 50%;
@@ -78,16 +78,14 @@ button.platform[aria-pressed="true"] {
 /* Selected platform detail */
 .summary {
   border: 1px solid var(--line);
-  border-inline-start: .25rem solid var(--tone, var(--line));
+
   border-radius: var(--radius);
   background: var(--surface);
   padding: .75rem .875rem;
   margin-bottom: .25rem;
   outline-offset: 2px;
 }
-.summary[data-tone="success"] { --tone: var(--success); }
-.summary[data-tone="warning"] { --tone: var(--warning); }
-.summary[data-tone="danger"] { --tone: var(--danger); }
+
 .summary + section { border-top: 0; }
 .caption { font-size: .857rem; color: var(--muted); margin-bottom: .125rem; }
 .state { font-weight: 600; }
@@ -195,9 +193,9 @@ button.quiet-danger { color: var(--danger); border-color: var(--line); backgroun
 
 /* Windows high-contrast themes: rely on borders and text, not fills. */
 @media (forced-colors: active) {
-  .summary { border-inline-start-width: .25rem; forced-color-adjust: auto; }
+
   button.primary { border: 2px solid ButtonText; }
-  button.platform[aria-pressed="true"] { border: 2px solid Highlight; box-shadow: none; }
+  button.platform[aria-pressed="true"] { border: 2px solid Highlight; }
   .platform .dot { border-color: CanvasText; }
   .platform .flag { color: CanvasText; }
   .step { border: 1px solid CanvasText; }
