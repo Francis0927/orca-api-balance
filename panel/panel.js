@@ -40,8 +40,8 @@ let destinationDirty = false;
 let profileId;
 let adding = false;
 
-function target(input = {}) {
-  return profileId ? { ...input, profileId } : input;
+function target(input = {}, id = profileId) {
+  return id ? { ...input, profileId: id } : input;
 }
 
 function age(utc) {
@@ -72,9 +72,11 @@ function normalizeDestination(value) {
   return { url: parsed.href, name: rawName || DEFAULT_DISPLAY_NAME };
 }
 
-async function keyForDestination(destination) {
+// Must match keyForDestination in src/providers/weekly.mjs. `owner` is the profile of the
+// snapshot that supplied `destination`, so a key is never stored under another profile's slot.
+async function keyForDestination(destination, owner) {
   if (!globalThis.crypto?.subtle) throw new Shown('当前环境无法为接口地址创建密钥隔离区。');
-  const scoped = profileId && profileId !== 'primary' ? `${profileId}\n${destination.url}` : destination.url;
+  const scoped = owner && owner !== 'primary' ? `${owner}\n${destination.url}` : destination.url;
   const bytes = new TextEncoder().encode(scoped);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
   const suffix = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
@@ -174,10 +176,15 @@ function renderList(platforms) {
     button.setAttribute('aria-pressed', String(!adding && row.id === profileId));
     button.addEventListener('click', () => {
       if (busy) return;
-      adding = false;
-      clearDraft();
-      profileId = row.id;
-      return act(() => {}, { failure: '读取平台失败，请重试。' });
+      // Switch only once the platform's snapshot arrives; on failure the screen, drafts and
+      // every action stay with the platform that is still displayed.
+      return act(async () => {
+        const next = await api.plugin.request('balance.snapshot', target({}, row.id));
+        adding = false;
+        clearDraft();
+        ++readNumber;
+        render(next);
+      }, { failure: '读取平台失败，请重试。' });
     });
     list.append(button);
   }
@@ -325,14 +332,14 @@ function saveDestination() {
 
 function currentDestination() {
   if (!hasSavedDestination()) throw new Shown('请先保存接口设置。');
-  return state.destination;
+  return { destination: state.destination, owner: state.profileId };
 }
 
 function changeCredential(remove) {
   fieldError('');
   return act(async () => {
-    const destination = currentDestination();
-    const secretKey = await keyForDestination(destination);
+    const { destination, owner } = currentDestination();
+    const secretKey = await keyForDestination(destination, owner);
     if (remove) {
       keyInput.value = '';
       await api.host.call('secrets.delete', { key: secretKey });
@@ -348,7 +355,7 @@ function changeCredential(remove) {
       }
       await api.host.call('secrets.set', { key: secretKey, value });
     }
-    await api.plugin.request('balance.credentialsChanged', target());
+    await api.plugin.request('balance.credentialsChanged', target({}, owner));
   }, {
     failure: '密钥操作或刷新失败，请检查 Orca 加密存储和插件权限，然后重试。',
     success: remove ? '当前接口地址的密钥已删除。' : 'Key 已保存到 Orca 加密存储，查询结果见上方。',
@@ -376,7 +383,7 @@ if (api) {
   byId('delete-platform').addEventListener('click', () => { byId('delete-platform-confirm').hidden = false; });
   byId('delete-platform-no').addEventListener('click', () => { byId('delete-platform-confirm').hidden = true; });
   byId('delete-platform-yes').addEventListener('click', () => act(async () => {
-    const next = await api.plugin.request('balance.remove', target());
+    const next = await api.plugin.request('balance.remove', target({}, state.profileId));
     ++readNumber;
     clearDraft();
     profileId = next.profileId;

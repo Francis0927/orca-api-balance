@@ -25,6 +25,13 @@ function statusText(rows) {
   return text;
 }
 
+// Profile IDs are 'primary' (legacy single-platform data) or random UUIDs. A damaged index must
+// not disable the plugin: keep each usable ID once and fall back to the legacy profile.
+function profileIds(stored) {
+  const ids = Array.isArray(stored) ? stored.filter(id => typeof id === 'string' && id) : [];
+  return ids.length ? [...new Set(ids)] : ['primary'];
+}
+
 export default function activate(orca) {
   const platforms = new Map();
   const subscriptions = [];
@@ -74,8 +81,9 @@ export default function activate(orca) {
 
   const ready = orca.storage.get(INDEX).then(ids => {
     if (closed) return;
-    for (const id of ids ?? ['primary']) register(id);
+    for (const id of profileIds(ids)) register(id);
   });
+  const whenReady = run => platforms.size ? run() : ready.then(run);
 
   async function refreshAll() {
     await ready;
@@ -102,52 +110,52 @@ export default function activate(orca) {
       await orca.host.call('storage.delete', { key: destinationKey });
       throw error;
     }
+    // Shutdown may have closed every platform while the writes above were pending; a platform
+    // registered now would query the network after deactivation.
+    if (closed) throw new Error('插件已关闭。');
     const platform = register(id);
     await platform.refresh();
     return snapshot(id);
   }
 
   async function remove(id) {
-    const { platform } = selected(id);
     if (!id) throw new Error('请选择要移除的平台。');
+    const { platform } = selected(id);
     const destination = platform.snapshot().destination;
     const ids = [...platforms.keys()].filter(other => other !== id);
     if (!ids.length) ids.push(crypto.randomUUID());
     const keys = platformKeys(id);
     if (destination) await orca.host.call('secrets.delete', { key: await keyForDestination(destination, id) });
     await orca.storage.set(INDEX, ids);
+    // The index no longer references this profile: the removal is committed. Cleanup and
+    // notifications below are best effort so the panel does not report a removal as failed.
     platforms.delete(id);
     await platform.close();
-    if (!platforms.size) await register(ids[0]).refresh();
-    await orca.host.call('storage.delete', { key: keys.seatKey });
-    await orca.host.call('storage.delete', { key: keys.destinationKey });
-    await updateStatus();
-    await orca.panels.post('balance.changed', {});
+    if (!platforms.size && !closed) await register(ids[0]).refresh();
+    await Promise.allSettled([keys.seatKey, keys.destinationKey].map(key => orca.host.call('storage.delete', { key })));
+    await updateStatus().catch(() => {});
+    await Promise.resolve().then(() => orca.panels.post('balance.changed', {})).catch(() => {});
     return snapshot();
   }
 
   const handle = (method, fn) => subscriptions.push(orca.panels.handle(`balance.${method}`, fn));
   handle('snapshot', ({ profileId } = {}) => {
-    const read = () => snapshot(platforms.has(profileId) ? profileId : undefined);
-    return platforms.size ? read() : ready.then(read);
+    return whenReady(() => snapshot(platforms.has(profileId) ? profileId : undefined));
   });
   for (const method of ['refresh', 'credentialsChanged', 'selectSeat']) {
-    handle(method, (input = {}) => {
-      const run = async () => {
-        const { platform, profileId } = selected(input.profileId);
-        await platform[method](input);
-        return snapshot(profileId);
-      };
-      return platforms.size ? run() : ready.then(run);
-    });
+    handle(method, (input = {}) => whenReady(async () => {
+      const { platform, profileId } = selected(input.profileId);
+      await platform[method](input);
+      return snapshot(profileId);
+    }));
   }
-  handle('configure', input => edit(async () => {
+  handle('configure', (input = {}) => edit(async () => {
     const { platform, profileId } = selected(input.profileId);
     await platform.configure(input);
     return snapshot(profileId);
   }));
   handle('add', input => edit(() => add(input)));
-  handle('remove', ({ profileId }) => edit(() => remove(profileId)));
+  handle('remove', ({ profileId } = {}) => edit(() => remove(profileId)));
   handle('refreshAll', refreshAll);
   subscriptions.push(orca.commands.register('refresh', refreshAll));
   const poll = () => { void refreshAll().catch(() => {}); };
@@ -157,8 +165,12 @@ export default function activate(orca) {
     closed = true;
     clearInterval(timer);
     for (const sub of subscriptions) sub.dispose();
+    const closeAll = () => Promise.all(Array.from(platforms.values(), platform => platform.close()));
+    // Abort in-flight requests first so a pending add/remove settles instead of waiting out its
+    // request deadline, then close anything that edit registered before it saw `closed`.
+    await closeAll();
     await edits;
-    await Promise.all(Array.from(platforms.values(), platform => platform.close()));
+    await closeAll();
     await statusWrites;
   };
 }

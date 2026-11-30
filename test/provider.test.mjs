@@ -173,6 +173,11 @@ test('refuses redirects and discards untrusted errors, HTML, malformed JSON and 
   assert.equal(mock.mock.callCount(), 7);
 });
 
+test('an opaque manual redirect is refused as a redirect, not reported as HTTP 0', async t => {
+  t.mock.method(globalThis, 'fetch', async () => ({ type: 'opaqueredirect', status: 0, headers: new Headers(), body: null }));
+  await assert.rejects(query, error => error instanceof BalanceError && /重定向/.test(error.message));
+});
+
 test('handles timeouts while reading the response body, cancellation and redacted transport errors', async t => {
   const timeout = new AbortController();
   t.mock.method(AbortSignal, 'timeout', () => timeout.signal);

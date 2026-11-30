@@ -186,7 +186,8 @@ export async function fetchBalance(destination, key, signal) {
       cache: 'no-store',
       signal: requestSignal
     });
-    if (response.status >= 300 && response.status < 400) {
+    // Node exposes the 3xx response; browser-style fetch returns an opaque redirect with status 0.
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
       await response.body?.cancel();
       throw new BalanceError('接口返回重定向，已停止查询。');
     }

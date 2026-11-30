@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url)));
 const { default: activate, deactivate } = await import(new URL('../' + manifest.main, import.meta.url));
@@ -297,6 +298,56 @@ test('two accounts at one URL keep isolated credentials, refresh independently a
   assert.equal(await h.rpc('refreshAll'), '中转余额 · 7天 $43.7');
   await h.rpc('remove', { profileId: 'primary' });
   assert.equal(h.rpc('snapshot').platforms.length, 0);
+});
+
+test('deactivation during an add aborts its first request promptly and publishes nothing afterwards', async t => {
+  const h = host(t);
+  await h.rpc('refresh');
+  const call = h.api.host.call;
+  h.api.host.call = (method, params) => method === 'secrets.get' ? { value: demoKey } : call(method, params);
+  const started = Promise.withResolvers();
+  h.network.mock.mockImplementation(async (_url, options) => {
+    started.resolve();
+    return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+  });
+  const added = h.rpc('add', { ...destination, name: '备用' });
+  await started.promise;
+  const [posts, updates, fetches] = [h.posts.length, h.statusBar.length, h.network.mock.callCount()];
+  const outcome = await Promise.race([deactivate().then(() => 'closed'), delay(1000, 'stuck', { ref: false })]);
+  assert.equal(outcome, 'closed');
+  await added.catch(() => {});
+  assert.deepEqual([h.posts.length, h.statusBar.length, h.network.mock.callCount()], [posts, updates, fetches]);
+});
+
+test('removing a platform succeeds once committed even if the status bar refuses the update', async t => {
+  const h = host(t);
+  await h.rpc('refresh');
+  const call = h.api.host.call;
+  let statusDown = false;
+  h.api.host.call = async (method, params) => {
+    if (method === 'secrets.get' && params.key !== secretSlot) return { value: null };
+    if (method === 'secrets.delete') return { ok: true };
+    if (method === 'statusBar.update' && statusDown) throw new Error('unavailable');
+    return call(method, params);
+  };
+  const { profileId } = await h.rpc('add', { ...destination, name: '备用' });
+  statusDown = true;
+  const after = await h.rpc('remove', { profileId });
+  assert.deepEqual(after.platforms.map(row => row.id), ['primary']);
+  assert.deepEqual(h.data.get('balance.platforms'), ['primary']);
+  assert.equal(h.data.has(`balance.${profileId}.destination`), false);
+});
+
+test('a damaged platform index keeps usable profiles instead of disabling the plugin', async t => {
+  const h = host(t);
+  await h.rpc('refresh');
+  for (const damaged of [['primary', 'primary', 42, ''], { primary: true }, []]) {
+    await deactivate();
+    h.data.set('balance.platforms', damaged);
+    activate(h.api);
+    assert.equal((await h.rpc('refresh')).kind, 'current');
+    assert.deepEqual((await h.rpc('snapshot')).platforms.map(row => row.id), ['primary']);
+  }
 });
 
 test('a long platform list fits host display limits while retaining every panel row', async t => {

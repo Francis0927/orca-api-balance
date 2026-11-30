@@ -68,6 +68,7 @@ function frame(initial) {
     plugin: {
       async request(name, input) {
         requests.push([name, input]);
+        if (ctx.fail?.(name, input)) throw new Error('unavailable');
         if (name === 'balance.configure') ctx.state = { ...ctx.state, destination: { ...input } };
         if (name === 'balance.selectSeat') ctx.state = snapshot(seatView(model, { id: input.id, confirmed: true }), model.seats, input.id);
         return ctx.state;
@@ -284,6 +285,24 @@ test('the settings form persists the chosen account field and currency', async (
   assert.equal(elements['balance-field'].value, 'data.available');
 });
 
+
+test('a failed platform switch keeps the key and actions bound to the platform on screen', async () => {
+  const rows = [{ id: 'primary', short: '主账号' }, { id: 'second', short: '备用（同一地址）' }];
+  const { ctx, elements, requests, writes } = frame({ ...snapshot(view('current', '$4.00', '余额')), profileId: 'primary', platforms: rows });
+  await settle();
+  ctx.fail = (name, input) => name === 'balance.snapshot' && input?.profileId === 'second';
+  await elements['platform-list'].children[1].fire('click');
+  assert.match(elements.notice.textContent, /读取平台失败/);
+  ctx.fail = null;
+  elements['model-key'].value = 'fixture-panel-placeholder';
+  elements['model-key'].fire('input');
+  await elements.credentials.fire('submit');
+  assert.deepEqual(writes, [['secrets.set', { key: secretSlot, value: 'fixture-panel-placeholder' }]]);
+  const [, changed] = requests.find(([name]) => name === 'balance.credentialsChanged');
+  assert.equal(changed.profileId, 'primary');
+  await elements.refresh.fire('click');
+  assert.equal(requests.findLast(([name]) => name === 'balance.refresh')[1].profileId, 'primary');
+});
 
 test('the overview lists all balances and adding a platform keeps the original entry', async () => {
   const rows = [{ id: 'primary', short: '主账号 · 7天 $4.00' }, { id: 'second', short: '备用 · 余额 $2.50' }];
